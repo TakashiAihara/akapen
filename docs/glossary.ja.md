@@ -47,9 +47,9 @@ akapen が自分の部品を呼ぶときの言葉と、そのうち二つの意�
 | 返信 | コメントに付くメッセージ。1 段だけで、返信に返信はできない | `Reply`、`.reply` |
 | トップバー | 画面上端のバー。名前・ファイルパス・ラウンドバッジ・件数・操作 | `.topbar` |
 | 目次 (outline) | 文書の見出しをツリーにしたもの。トップバーのパネルから開く。レベル・文字列・飛び先の行を持つ | `buildOutline`、`#outline`、`#outlineToggle`、`outline.toggle` キー |
-| 図 (figure) | 拡大できるもの。リンクの中にない拡大できる画像 (zoomable) と、mermaid の図そのものの svg | `FIGURE` |
+| 図 (figure) | 拡大できるもの。リンクの中にない拡大できる画像 (zoomable) と、図 (mermaid / graphviz) そのものの svg | `FIGURE` |
 | 拡大できる画像 (zoomable) | 開くとより多く見える画像。ページが本来の大きさ (幅か高さ) より小さく出しているか、ウィンドウより高い。本来の大きさが無い (0) 画像は対象外。読み込んだとき、画像の大きさが変わったとき、ウィンドウの大きさが変わったときに決める | `.zoomable`、`markZoomable` |
-| 拡大表示 (zoom) | 図 (figure) を 1 つ出す重ね表示。mermaid の図は本来の大きさ (スクロール)、画像はウィンドウに収める。クリックか `figure.zoom` キーで開く | `#zoom`、`openZoom` |
+| 拡大表示 (zoom) | 図 (figure) を 1 つ出す重ね表示。図 (mermaid / graphviz) は本来の大きさ (スクロール)、画像はウィンドウに収める。クリックか `figure.zoom` キーで開く | `#zoom`、`openZoom` |
 | 現在の節 (current section) | いま読んでいる見出しに当たる目次の行。パネルを開いた時点で求め、閉じている間は追わない | `.outline-entry.current`、`markCurrent` |
 | タブタイトル | ブラウザのタブに出る名前。文書の最初のトップレベル見出し（`#` または setext）、無ければファイル名 | `document.title`、`pageTitle` |
 | バナー | スナップショット以降に実ファイルが変わったことを告げる行 | `#banner`、`ChangedState` |
@@ -74,7 +74,7 @@ row の状態。重なって付く。
 |---|---|---|
 | doc | 解析済みのスナップショット。パス・block の列・行数 | `Doc`、`/api/doc` |
 | block | 文書の解析単位。`startLine`..`endLine` にまたがる | `Block` |
-| block の種類 | その block が何か。`frontmatter` / `heading` / `paragraph` / `list-item` / `table-row` / `code` / `mermaid` / `hr` | `BlockKind` |
+| block の種類 | その block が何か。`frontmatter` / `heading` / `paragraph` / `list-item` / `table-row` / `code` / `mermaid` / `dot` / `hr` | `BlockKind` |
 | 行番号 | 1 始まり・両端を含む、スナップショットへの番号。0 行目は存在しない | `LineNumber` |
 | 範囲 | コメントが覆う行番号の組。1 row は、その block の両端を持つ範囲 | `Comment` の `startLine` / `endLine` |
 | アンカーテキスト | コメントが書かれた時点のスナップショットの本文。ラウンドを越えて場所を運ぶのは行番号ではなくこれ | `Comment.anchor` |

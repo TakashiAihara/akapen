@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import { sanitizeSvg } from './svg';
 import {
   CommentsPayloadSchema,
   DocPayloadSchema,
@@ -101,6 +102,7 @@ let focusLine: number | null = null; // the line the keyboard is on (its first l
 let draft: Draft | null = null;
 let active: string | null = null; // the selected bubble (a comment id, or 'draft')
 let mermaidLib: MermaidLib | null = null;
+let renderDot: ((source: string) => Promise<string>) | null = null;
 /**
  * The round the server is on, as last heard — from a payload or from the stream.
  *
@@ -1094,6 +1096,67 @@ function render() {
   else layoutRail();
   restoreFocus(focus);
   renderMermaid();
+  renderGraphviz();
+}
+
+/**
+ * Draw every graphviz figure that has not been drawn yet.
+ *
+ * A failure leaves the source on screen with the message above it. Blanking the block
+ * would take away the thing a comment about a broken graph has to point at, and a graph
+ * is at its most worth reviewing when it does not compile.
+ */
+async function renderGraphviz() {
+  const pending = Array.from(docEl.querySelectorAll<HTMLPreElement>('pre.graphviz'));
+  if (!pending.length) return;
+  for (const pre of pending) {
+    try {
+      const source = pre.textContent ?? '';
+      const markup = drawn.get(source) ?? (await layOut(source));
+      // Every render replaces the document, so a pass still waiting when the next one
+      // starts holds nodes that are no longer on the page.
+      if (!pre.isConnected) return;
+      const svg = sanitizeSvg(markup);
+      if (!svg) throw new Error('graphviz returned something that is not an SVG');
+      remember(source, markup);
+      // What the stylesheet and the enlarged copy key on, since the copy leaves the block.
+      svg.classList.add('graphviz-figure');
+      pre.replaceWith(svg);
+    } catch (err) {
+      const message = document.createElement('p');
+      message.className = 'figure-error';
+      message.textContent = err instanceof Error ? err.message : String(err);
+      pre.before(message);
+    }
+  }
+  layoutRail(); // drawing changes the document height, so always realign
+}
+
+/**
+ * Layouts already made, by source. Each round and each reply renders the document again,
+ * and graphviz lays out on the main thread: a graph of 150 nodes takes about two seconds,
+ * which would otherwise be spent again on every one of them.
+ */
+const drawn = new Map<string, string>();
+
+function remember(source: string, markup: string) {
+  drawn.delete(source);
+  drawn.set(source, markup);
+  // Oldest first in a Map's order; a reviewer reading many rounds of a changing graph
+  // keeps the recent layouts and not every one of them.
+  if (drawn.size > 16) drawn.delete(drawn.keys().next().value as string);
+}
+
+async function layOut(source: string): Promise<string> {
+  if (!renderDot) {
+    // Same shape as mermaid below: build output, assembled at runtime so the bundler
+    // leaves it alone, never fetched by a document with no figure in it. Inside the
+    // caller's try, so an engine that does not load is a message on the figure.
+    const url = '/graphviz.js';
+    const mod = (await import(/* @vite-ignore */ url)) as { default: (source: string) => Promise<string> };
+    renderDot = mod.default;
+  }
+  return renderDot(source);
 }
 
 async function renderMermaid() {
@@ -1126,7 +1189,7 @@ const zoomEl = must<HTMLDialogElement>('zoom');
 // it smaller than its own size, or taller than the window so it cannot be seen whole.
 
 /** What can be enlarged: a zoomable image not inside a link, and a diagram's own svg (not an icon svg some diagram types nest inside it). */
-const FIGURE = '.body img.zoomable:not(a img), pre.mermaid > svg';
+const FIGURE = '.body img.zoomable:not(a img), pre.mermaid > svg, svg.graphviz-figure';
 
 /**
  * Whether opening an image shows more of it. An image with no size of its own (0, which
