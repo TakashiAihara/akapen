@@ -41,7 +41,7 @@ Nearly all of the difference is the engine. That is the number behind ordering a
 
 `@egomobile/dbml-renderer` can emit DOT — `parseDMBL(input, 'dot')` returns a `digraph`, verified. But the function that builds the DOT sits in the same module that imports `@viz-js/viz` at the top level, so importing it pulls the engine in and the 93 KB figure is not reachable as the package stands.
 
-Three ways out, none chosen yet:
+Three ways out, as they stood when this was written:
 
 1. Ask upstream to split DOT generation from rendering. Cheapest if it happens, and out of our hands if it does not.
 2. Vendor the DOT layer. It is a serialiser over the parser's output; the hard part is the parser, and the parser is what the 93 KB already is.
