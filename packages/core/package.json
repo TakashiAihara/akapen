@@ -1,11 +1,13 @@
 {
   "name": "@akapen/core",
-  "version": "0.1.0-rc.2",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "exports": {
     "./addresses": "./src/addresses.ts",
     "./blocks": "./src/blocks.ts",
+    "./documents": "./src/documents.ts",
+    "./files": "./src/files.ts",
     "./hosts": "./src/hosts.ts",
     "./instances": "./src/instances.ts",
     "./sessions": "./src/sessions.ts",
@@ -15,6 +17,7 @@
   "dependencies": {
     "@akapen/shared": "workspace:*",
     "highlight.js": "^11.12.0",
-    "markdown-it": "^15.0.0"
+    "markdown-it": "^15.0.0",
+    "valibot": "^1.4.2"
   }
 }

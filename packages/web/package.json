@@ -1,6 +1,6 @@
 {
   "name": "@akapen/web",
-  "version": "0.1.0-rc.2",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -17,8 +17,8 @@
   "dependencies": {
     "@akapen/shared": "workspace:*",
     "@egomobile/dbml-renderer": "^3.0.1",
-    "@hpcc-js/wasm-graphviz": "^1.28.0",
-    "mermaid": "^11.16.1",
+    "@hpcc-js/wasm-graphviz": "^1.32.1",
+    "mermaid": "^11.17.0",
     "valibot": "^1.4.2"
   },
   "devDependencies": {

@@ -10,14 +10,28 @@
  * a TypeError somewhere else or a server listening on `true`.
  */
 
+import { isIP } from 'node:net';
+
+import { canonicalAddress } from '@akapen/core/hosts';
+
 /** Thrown for anything the caller typed wrong. cli.ts prints it with the usage text. */
 export class UsageError extends Error {}
 
 /** Flags that carry a value. Given without one, they fail rather than becoming `true`. */
-const VALUE_FLAGS = ['host', 'port', 'css', 'keymap', 'author', 'token', 'advertise', 'session'] as const;
+const VALUE_FLAGS = [
+  'host',
+  'port',
+  'css',
+  'keymap',
+  'root',
+  'author',
+  'token',
+  'advertise',
+  'session',
+] as const;
 
 /** Flags that are on or off. Given a value, they fail — `--all=false` reads as "off". */
-const BOOLEAN_FLAGS = ['help', 'all', 'json', 'no-auth', 'rotate'] as const;
+const BOOLEAN_FLAGS = ['help', 'all', 'json', 'no-auth', 'rotate', 'resolve'] as const;
 
 type ValueFlag = (typeof VALUE_FLAGS)[number];
 type BooleanFlag = (typeof BOOLEAN_FLAGS)[number];
@@ -55,10 +69,22 @@ export function parseArgs(argv: string[]): Args {
     json: false,
     'no-auth': false,
     rotate: false,
+    resolve: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i]!;
+
+    // The usual end of options (#245): a reply that is a markdown list starts with `-`.
+    // Only there: anywhere else what follows would be read as a file or dropped, so
+    // `akapen token -- --rotate` would print the old token as if it had been replaced.
+    if (token === '--') {
+      if (args.positional[0] !== 'reply') {
+        throw new UsageError('-- is only for the text of akapen reply');
+      }
+      args.positional.push(...argv.slice(i + 1));
+      break;
+    }
 
     if (token === '-p' || token === '--port') {
       const next = argv[i + 1];
@@ -123,6 +149,65 @@ export function parseArgs(argv: string[]): Args {
   }
 
   return args;
+}
+
+/**
+ * `--host`, checked before the socket is opened (#132).
+ *
+ * An IP address in either IPv6 spelling, or `localhost`. Without this, a value Bun
+ * cannot bind surfaced as a stack trace, or as "Is port 0 in use?", which sends the
+ * reader after a port that cannot be the problem.
+ *
+ * Any other name is refused for the reason packages/core/src/hosts.ts leaves the
+ * machine's own name out of what the server answers to: a name can be claimed by another
+ * machine on the network and rebound to this one. `allowedHostnames` serves the bind
+ * value itself, so binding to a name would put it back in that set. A zone id
+ * (`fe80::1%eth0`) is refused for the reason `--advertise` refuses link-local addresses:
+ * a URL cannot carry it.
+ *
+ * Only the shape is checked, and an IPv6 address is rewritten in its canonical form. An
+ * address this machine does not have still fails inside Bun.serve with EADDRNOTAVAIL, as a
+ * stack trace that at least names the problem.
+ */
+export function resolveHost(raw: string | undefined): string {
+  if (raw === undefined) return '127.0.0.1';
+  if (raw.includes('%')) {
+    throw new UsageError(`--host ${JSON.stringify(raw)} carries a zone id, which a URL cannot`);
+  }
+  const bracketed = /^\[(.*)\]$/.exec(raw)?.[1];
+  const address = bracketed === undefined ? isIP(raw) !== 0 : isIP(bracketed) === 6;
+  // So the printed URL is the one a browser would write (#215).
+  if (address) return canonicalAddress(raw);
+  // Names are case-insensitive. Handed on lowercased, because that is the spelling the
+  // Host check compares against.
+  if (raw.toLowerCase() === 'localhost') return 'localhost';
+  // The rebinding reason only for what is a name; a mistyped address is just malformed.
+  const reason = /^[a-z0-9.-]+$/i.test(raw) ? ': another machine can claim a name and rebind it here' : '';
+  throw new UsageError(`--host must be an IP address or localhost, got ${JSON.stringify(raw)}${reason}`);
+}
+
+/**
+ * The session `--session` names, out of the ids the registry knows (#157). Null when
+ * none matches.
+ *
+ * `akapen list` prints the first 8 characters, so a prefix has to work or the column
+ * hands out an id the flag refuses. An ambiguous prefix fails with the candidates rather
+ * than picking one. No match is not an error: a session that has closed its last
+ * instance is gone from the registry, so its full id cannot be told from a typo, and the
+ * caller says what is true of both instead.
+ */
+export function resolveSession(raw: string, known: Iterable<string>): string | null {
+  const ids = new Set(known);
+  if (ids.has(raw)) return raw;
+  // Every id starts with '', so an empty value would resolve whenever one session is running.
+  const matches = raw === '' ? [] : [...ids].filter((id) => id.startsWith(raw)).toSorted();
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) {
+    throw new UsageError(
+      `--session ${JSON.stringify(raw)} matches more than one session: ${matches.join(', ')}`,
+    );
+  }
+  return null;
 }
 
 /**

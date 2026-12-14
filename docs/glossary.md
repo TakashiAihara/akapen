@@ -24,7 +24,8 @@ apart. Use the qualified form; the bare word is the one that causes the confusio
 | document / file / snapshot | the live file — what is on disk right now | the snapshot — the round's frozen copy (`rounds/NNN/content.md`) | What is on screen is the snapshot, never the live file. `Doc` is the parsed form of the snapshot (`/api/doc`); `#doc` is the element it is rendered into. |
 | doc / document | `Doc` — the parsed snapshot handed to the browser (`/api/doc`) | the document — the rendered snapshot on screen (`#doc`), and, loosely, the markdown being reviewed | `Doc` is the payload, the document is what is read. Do not shorten "document" to "doc" in prose. |
 | document / markdown | a file akapen is reviewing, of whichever kind | markdown specifically, which is most of them but no longer all | Say "markdown document" or "dbml document" where the kind matters. Bare "document" is whichever one is open. |
-| review | `Review` — the contents of `review.json`: round metadata and the current round number | the activity of reading and leaving feedback | Say "review.json" or "the review store" (`~/.akapen/reviews/`) for the data. |
+| review | `Review` — the contents of `review.json`: round metadata and the current round number | the activity of reading and leaving feedback | Say "review.json" or "the review store" (`~/.akapen/comments/`) for the data. |
+| root | the file root — the directory images beside the document may be served from (`--root`, `DocumentOptions.root`, `/file`), the document's own directory unless widened. Passive mode (#8) serves its tree from the same `--root` | the review root proposed in #191 (`--review-root`, `AKAPEN_REVIEW_ROOT`) — what a review's store key is made relative to | Say "file root" and "review root". Never bare "root". |
 | inline review | feedback attached to a place in the document, which is what akapen is for | comments written inline into the markdown file, which akapen never does | The comments are inline with respect to the reading, not to the file. The file is never touched. |
 
 ## The screen
@@ -47,9 +48,14 @@ apart. Use the qualified form; the bare word is the one that causes the confusio
 | draft bubble | the comment being written | `.bubble.draft` |
 | reply | a message under a comment. One level: a reply cannot be replied to | `Reply`, `.reply` |
 | top bar | the bar across the top of the screen: name, file path, round badge, count, controls | `.topbar` |
-| tab title | what the browser tab is called: the document's first top-level heading (`#` or setext), or its file name when it has none | `document.title`, `pageTitle` |
+| outline | the document's headings as a tree, from a panel in the header: level, text and the line to jump to | `buildOutline`, `#outline`, `#outlineToggle`, the `outline.toggle` key |
+| figure | what can be enlarged: a zoomable image not inside a link, or a mermaid diagram's own svg | `FIGURE` |
+| zoomable | an image that opening shows more of: the page shows it smaller than its own size (in width or height), or taller than the window. One with no size of its own (0) never is. Decided when it loads, when it is resized and when the window is | `.zoomable`, `markZoomable` |
+| zoom | the overlay that shows one figure: a diagram at its own size (scrolling), an image fitted to the window. Opened by a click or the `figure.zoom` key | `#zoom`, `openZoom` |
+| current section | the outline row for the heading being read, worked out when the panel opens and not followed while it is shut | `.outline-entry.current`, `markCurrent` |
+| tab title | what the browser tab is called: the document's first top-level heading (`#` or setext) outside quotes and list items, or its file name when it has none | `document.title`, `pageTitle` |
 | banner | the line saying the live file has changed since the snapshot | `#banner`, `ChangedState` |
-| history bar | the line saying an earlier round is being viewed, which is read-only for the document | `#historyBar` |
+| history bar | the line saying an earlier round is being viewed. Comments written there are filed on that round | `#historyBar` |
 | round badge / round selector | the round on screen — the current one, or an earlier one while viewing history — and the picker, which tags the current round | `#round`, `#roundPick` |
 | count | how many comments are open, of how many, plus how many are carried | `#count` |
 
@@ -91,16 +97,16 @@ A figure is one block, so it takes one comment. Pointing at the line that draws 
 | Term | What it is | Where it exists |
 |---|---|---|
 | round | a frozen snapshot of the file contents. Comments attach to lines inside it | `rounds/NNN/content.md` |
-| current round | the round being written to. The only one that takes a new comment; replying to a comment and resolving one work in any round | `Review.currentRound`, `RoundState.n` |
-| viewing a round | reading an earlier round's snapshot and comments. Read-only for the document, not for comment status | `RoundState.viewing`, `#historyBar` |
-| cutting a round | freezing the live file as the next round. Only a person does this; an agent's save never does | the "End this round" control, `#nextRound`, `openRound` |
+| current round | the newest round, and the one a comment is filed on when a client names none. Every round takes new comments, replies and resolving | `Review.currentRound`, `RoundState.n` |
+| viewing a round | reading an earlier round's snapshot and comments. The snapshot never changes; a comment written there is filed on that round | `RoundState.viewing`, `#historyBar` |
+| cutting a round | freezing the live file as the next round. Only a person does this; an agent's save never does. A file that matches the current round's snapshot opens none, and the current round is the answer | the "End this round" control, `#nextRound`, `openRound` |
 | carried over | unresolved comments from earlier rounds. Nothing carries into a new round; they are shown apart so that gone from the screen does not read as dealt with | `carriedOver`, `#railCarried` |
-| review store | where comments live, outside the markdown file | `~/.akapen/reviews/<basename>-<hash>/`, `AKAPEN_HOME` |
+| review store | where comments live, outside the markdown file | `~/.akapen/comments/<basename>-<hash>/`, `AKAPEN_HOME` |
 | settled | the live file read twice, a gap apart, the same both times. Cutting a round waits for this, so a file in the middle of being written is refused rather than frozen half-written | `readSettled`, `AKAPEN_SETTLE_MS` |
 | dirty | the live file no longer matches the current round's snapshot | `ChangedState.dirty` |
 
 ```text
-~/.akapen/reviews/<basename>-<hash>/   # ~/.akapen is the default; AKAPEN_HOME replaces that root
+~/.akapen/comments/<basename>-<hash>/   # ~/.akapen is the default; AKAPEN_HOME replaces that root
   review.json          # round metadata and the current round number
   rounds/
     001/content.md     # the frozen document
@@ -112,7 +118,7 @@ A figure is one block, so it takes one comment. Pointing at the line that draws 
 | Term | What it is | Where it exists |
 |---|---|---|
 | author | a name, and nothing more. Anything can be put in it | `Comment.author`, `--author` |
-| author kind | whether a person or an agent wrote a reply. It is on `Reply` only; a comment has no such field. The server stamps it and ignores what a client claims, and today it stamps every reply `human` — nothing authenticates a claim to be otherwise and the path by which an agent writes back is not built yet | `AuthorKind` (`human` \| `agent`), `Reply.authorKind` |
+| author kind | whether a person or an agent wrote a reply. It is on `Reply` only; a comment has no such field. The server stamps it from the request, never from the body: a reply sent with `X-Akapen-Session` is `agent` and keeps that Claude Code session in `Reply.sessionId`; one without it is `human`. The header is a claim by whoever holds the token, not an identity. Replies stored before this existed are all `human` | `AuthorKind` (`human` \| `agent`), `Reply.authorKind`, `Reply.sessionId` |
 | agent | the program the feedback is being handed to. It reads comments as JSON and matches them by anchor text | `akapen comments <file.md>` |
 | resolved | a comment that has been dealt with. Status applies to earlier rounds too, or feedback could never be closed | `Comment.resolved`, `--all` |
 

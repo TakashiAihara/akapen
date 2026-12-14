@@ -6,8 +6,8 @@
  * the file's own text, that the text is not rewritten on the way, and that a schema
  * which does not parse still leaves something to point at.
  */
-import { expect, test, TOKEN, startPeer } from './fixtures.ts';
-import { mkdtempSync } from 'node:fs';
+import { expect, test, TOKEN, startServed } from './fixtures.ts';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -35,29 +35,30 @@ async function open(
   page: import('@playwright/test').Page,
   name: string,
   content: string,
-  before?: (url: string) => void,
+  before?: (origin: string) => void,
 ) {
-  const home = mkdtempSync(join(tmpdir(), 'akapen-e2e-dbml-'));
-  const peer = await startPeer(home, name, [], content);
-  const url = `http://127.0.0.1:${peer.port}`;
+  const dir = mkdtempSync(join(tmpdir(), 'akapen-e2e-dbml-'));
+  const file = join(dir, name);
+  writeFileSync(file, content);
+  const served = await startServed(join(dir, 'home'), file);
   // From here the process exists, so a failure has to stop it. Otherwise a navigation
   // that throws leaves a bun process holding the port for the rest of the run.
   try {
-    await page.context().addCookies([{ name: 'akapen_token', value: TOKEN, url }]);
-    before?.(url);
-    await page.goto(url);
+    await page.context().addCookies([{ name: 'akapen_token', value: TOKEN, url: served.origin }]);
+    before?.(served.origin);
+    await page.goto(served.url);
   } catch (err) {
-    await peer.stop();
+    await served.stop();
     throw err;
   }
-  return { url, stop: peer.stop };
+  return { url: served.url, stop: served.stop };
 }
 
 test('draws the schema, from a file akapen was pointed straight at', async ({ page }) => {
   const offSite: string[] = [];
-  const { stop } = await open(page, 'schema.dbml', SCHEMA, (url) => {
+  const { stop } = await open(page, 'schema.dbml', SCHEMA, (origin) => {
     page.on('request', (r) => {
-      if (!r.url().startsWith(url)) offSite.push(r.url());
+      if (new URL(r.url()).origin !== origin) offSite.push(r.url());
     });
   });
   try {
@@ -77,7 +78,7 @@ test('draws the schema, from a file akapen was pointed straight at', async ({ pa
 });
 
 test('shows the schema as written, not as markdown would rewrite it', async ({ page }) => {
-  const { stop } = await open(page, 'schema.dbml', SCHEMA);
+  const { url, stop } = await open(page, 'schema.dbml', SCHEMA);
   try {
     await expect(page.locator('.dbml-block svg')).toBeVisible();
     // Read as markdown, `__pending__` arrives as <strong>pending</strong> and the
@@ -86,10 +87,12 @@ test('shows the schema as written, not as markdown would rewrite it', async ({ p
     await expect(page.locator('.dbml-block strong')).toHaveCount(0);
     // The figure does not draw column notes, so the source itself is what has to be
     // checked — as the browser received it, rather than as the parser produced it.
-    const html = await page.evaluate(async () => {
-      const payload = (await (await fetch('/api/doc')).json()) as { doc: { blocks: { html: string }[] } };
+    const html = await page.evaluate(async (doc) => {
+      const payload = (await (await fetch(`${doc}/api/doc`)).json()) as {
+        doc: { blocks: { html: string }[] };
+      };
       return payload.doc.blocks.map((b) => b.html).join('');
-    });
+    }, url);
     expect(html).not.toContain('<strong>');
     expect(html).toContain('__pending__');
   } finally {

@@ -1,6 +1,6 @@
 {
   "name": "@akapen/cli",
-  "version": "0.1.0-rc.2",
+  "version": "0.0.0",
   "private": true,
   "bin": {
     "akapen": "./src/cli.ts"
@@ -12,6 +12,7 @@
   "dependencies": {
     "@akapen/core": "workspace:*",
     "@akapen/server": "workspace:*",
-    "@akapen/shared": "workspace:*"
+    "@akapen/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.30.0"
   }
 }

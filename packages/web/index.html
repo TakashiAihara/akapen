@@ -9,20 +9,24 @@
 <link rel="stylesheet" href="/custom.css">
 </head>
 <body>
-<header class="topbar">
-  <span class="brand">akapen</span>
+<header class="topbar" id="topbar">
+  <!-- A link to the list of documents when akapen serve hands this one out under /d/ -->
+  <a class="brand" id="brand">akapen</a>
   <span class="file" id="filePath"></span>
   <span class="round" id="round"></span>
   <select class="round-pick" id="roundPick" aria-label="Round to display"></select>
-  <!-- Shown only while another akapen on this host is answering -->
-  <button type="button" class="peers-toggle" id="peersToggle" hidden aria-expanded="false" aria-controls="peers"></button>
+  <!-- The document's headings. A dropdown and not a column of its own: the columns are spoken for (#76) -->
+  <button type="button" class="outline-toggle" id="outlineToggle" hidden aria-expanded="false" aria-controls="outline">outline</button>
   <span class="spacer"></span>
   <label class="toggle"><input type="checkbox" id="showLines"> Line numbers</label>
+  <!-- Only pressed by a reader overriding their OS. Unpressed is the default (auto) -->
+  <button type="button" class="theme-toggle" id="themeToggle" aria-live="polite"></button>
   <span class="count" id="count"></span>
-  <!-- The other reviews running beside this one. Inside the header so it follows it while scrolling -->
-  <div class="peers" id="peers" hidden>
-    <div class="peers-title">other akapen on this host</div>
-    <ul class="peers-list" id="peersList"></ul>
+  <!-- The headings, as a tree. Inside the header so it follows it while scrolling -->
+  <div class="outline" id="outline" hidden>
+    <nav class="outline-list" id="outlineList" aria-label="Document outline"></nav>
+    <p class="outline-empty" id="outlineEmpty" hidden></p>
+    <label class="outline-depth"><input type="checkbox" id="outlineDeep"> down to h6</label>
   </div>
 </header>
 <!-- The document is the current round's frozen snapshot. A live change is only announced here; moving on takes a click -->
@@ -30,7 +34,11 @@
   <span class="banner-text" id="bannerText"></span>
   <button class="primary" id="nextRound">End this round</button>
 </div>
-<!-- Another screen cut a round. This one still holds the old line numbers, so it says so instead of moving on its own -->
+<!-- The port behind this tab now serves another document (or the connection is lost); said instead of swapping it in -->
+<div class="banner moved" id="otherDocBar" role="status" hidden>
+  <span class="banner-text" id="otherDocText"></span>
+  <button class="primary" id="reloadPage">Reload</button>
+</div>
 <div class="banner moved" id="movedBar" role="status" hidden>
   <span class="banner-text" id="movedText"></span>
   <button class="primary" id="loadCurrent">Load the current round</button>
@@ -40,6 +48,8 @@
   <span class="banner-text" id="historyText"></span>
   <button id="backToCurrent">Back to the current round</button>
 </div>
+<!-- A diagram at its own size (scrolling), or an image fitted to the window. A click or Escape closes it -->
+<dialog id="zoom" class="zoom" aria-label="Enlarged figure" tabindex="-1"></dialog>
 <main class="stage">
   <div id="doc" class="doc"></div>
   <!-- Comments go here instead of between the lines, so reading is never interrupted -->

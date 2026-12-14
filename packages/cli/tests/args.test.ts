@@ -7,15 +7,61 @@
  * "true". The parser is a separate module so these can be run at all.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseArgs, resolvePort, UsageError } from '../src/args.ts';
+import { parseArgs, resolveHost, resolvePort, resolveSession, UsageError } from '../src/args.ts';
+
+describe('resolveSession', () => {
+  const A = 'fc40ec79-b629-4c08-9be7-721bb0d306a6';
+  const B = 'fc40ec7a-0000-4000-8000-000000000000';
+  const C = '0a1b2c3d-1111-4111-8111-111111111111';
+
+  it('takes a full id as it is, even when it is a prefix of another', () => {
+    expect(resolveSession(A, [A, C])).toBe(A);
+    expect(resolveSession('fc40', ['fc40', 'fc40ec79'])).toBe('fc40');
+  });
+
+  it('resolves a unique prefix to that session and no other', () => {
+    expect(resolveSession('fc40ec79', [A, B, C])).toBe(A);
+    expect(resolveSession('0a', [A, B, C])).toBe(C);
+  });
+
+  it('refuses an ambiguous prefix and names every candidate, in order', () => {
+    expect(() => resolveSession('fc40ec7', [B, A, C])).toThrow(UsageError);
+    expect(() => resolveSession('fc40ec7', [B, A, C])).toThrow(`more than one session: ${A}, ${B}`);
+  });
+
+  it('answers null for a value no session matches, rather than picking one', () => {
+    expect(resolveSession('dead', [A, C])).toBeNull();
+    expect(resolveSession('dead', [])).toBeNull();
+  });
+
+  it('does not let an empty value stand for the only session running', () => {
+    expect(resolveSession('', [A])).toBeNull();
+  });
+});
 
 describe('positional arguments', () => {
   it('collects the subcommand and the file', () => {
     expect(parseArgs(['comments', 'note.md']).positional).toEqual(['comments', 'note.md']);
+  });
+
+  it('takes everything after -- as positional, a reply that is a list included (#245)', () => {
+    const args = parseArgs(['reply', 'note.md', 'c1', '--resolve', '--', '- first', '--help']);
+    expect(args.positional).toEqual(['reply', 'note.md', 'c1', '- first', '--help']);
+    expect(args.resolve).toBe(true);
+    expect(args.help).toBe(false);
+  });
+
+  it('refuses -- anywhere but reply, where the flags after it would be lost', () => {
+    for (const argv of [
+      ['token', '--', '--rotate'],
+      ['--', 'note.md', '-p', '4300'],
+      ['comments', '--', 'a.md'],
+    ])
+      expect(() => parseArgs(argv)).toThrow('-- is only for the text of akapen reply');
   });
 
   it('defaults every boolean flag to off', () => {
@@ -121,35 +167,82 @@ describe('resolvePort', () => {
 describe('the binary', () => {
   const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
 
-  /**
-   * Run the real entry point: the parser is only useful if cli.ts acts on it.
-   *
-   * Bounded, because the failure mode being tested is "it starts a server instead of
-   * refusing". Without a timeout a regression would hang here until the whole run gives
-   * up, and SIGKILL because a listening server need not honour SIGTERM promptly.
-   */
-  const run = (args: string[]) =>
-    spawnSync('bun', ['run', CLI, ...args], {
-      encoding: 'utf8',
-      env: { ...process.env },
-      timeout: 10_000,
-      killSignal: 'SIGKILL',
-    });
-
   it('exits non-zero and names the flag instead of starting a server', () => {
     const sandbox = mkdtempSync(join(tmpdir(), 'akapen-cli-'));
-    const note = join(sandbox, 'note.md');
-    writeFileSync(note, '# Heading\n');
     try {
-      const missing = run([note, '--css']);
+      /**
+       * Run the real entry point: the parser is only useful if cli.ts acts on it.
+       *
+       * Bounded, because the failure mode being tested is "it starts a server instead of
+       * refusing". Without a timeout a regression would hang here until the whole run gives
+       * up, and SIGKILL because a listening server need not honour SIGTERM promptly. The
+       * home is in the sandbox, so a serve that does start is not on the real one.
+       */
+      const run = (args: string[]) =>
+        spawnSync('bun', ['run', CLI, ...args], {
+          encoding: 'utf8',
+          env: { ...process.env, AKAPEN_HOME: join(sandbox, 'home'), AKAPEN_PORT: '' },
+          timeout: 10_000,
+          killSignal: 'SIGKILL',
+        });
+      const missing = run(['serve', '--css']);
       expect(missing.status).toBe(1);
       expect(missing.stderr).toMatch(/--css needs a value/);
 
-      const badPort = run([note, '--port', 'abc']);
+      const badPort = run(['serve', '--port', 'abc']);
       expect(badPort.status).toBe(1);
       expect(badPort.stderr).toMatch(/--port must be a whole number/);
     } finally {
       rmSync(sandbox, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+describe('resolveHost', () => {
+  it('defaults to loopback', () => {
+    expect(resolveHost(undefined)).toBe('127.0.0.1');
+  });
+
+  it('leaves an address already in the form a browser sends, and localhost, unchanged', () => {
+    for (const host of ['0.0.0.0', '::', '[::]', '127.0.0.1', '::1', '[::1]', 'localhost'])
+      expect(resolveHost(host)).toBe(host);
+  });
+
+  it('keeps an IPv6 address bracketed or bare as it was typed, while shortening it', () => {
+    expect(resolveHost('0::0')).toBe('::');
+    expect(resolveHost('[0::0]')).toBe('[::]');
+  });
+
+  it('hands an IPv6 address on in the form a browser sends as Host (#215)', () => {
+    expect(resolveHost('0:0:0:0:0:0:0:0')).toBe('::');
+    expect(resolveHost('::ffff:127.0.0.1')).toBe('::ffff:7f00:1');
+    expect(resolveHost('[2001:DB8:0::1]')).toBe('[2001:db8::1]');
+  });
+
+  it('takes localhost in any case, and hands it on lowercased', () => {
+    expect(resolveHost('LOCALHOST')).toBe('localhost');
+  });
+
+  it('gives the rebinding reason for a name, and not for a malformed address', () => {
+    expect(() => resolveHost('d1')).toThrow(/rebind/);
+    for (const host of ['[::1', '127.0.0.1:4300', 'not a host'])
+      expect(() => resolveHost(host)).toThrow(/^--host must be an IP address or localhost, got "[^"]*"$/);
+  });
+
+  it('refuses a name, a half-bracketed address, and an address with a port or a zone', () => {
+    for (const host of [
+      'd1',
+      'akapen.example.local',
+      '[::1',
+      '::1]',
+      'not a host',
+      '127.0.0.1:4300',
+      '[127.0.0.1]',
+      'fe80::1%lo',
+      '-a',
+      'a..b',
+      '',
+    ])
+      expect(() => resolveHost(host)).toThrow(UsageError);
+  });
 });
