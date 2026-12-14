@@ -1,6 +1,6 @@
 # DBML documents
 
-`akapen schema.dbml` opens a DBML file and shows the entity-relationship diagram it describes.
+`akapen add schema.dbml` opens a DBML file and shows the entity-relationship diagram it describes.
 
 This is one row in the table #139 defines, and it is written down separately only because DBML brings two things the other notations there do not: a parser of its own, and a rendering path that goes through the engine #83 introduces rather than straight to a renderer.
 
@@ -46,6 +46,8 @@ Three ways out, none chosen yet:
 1. Ask upstream to split DOT generation from rendering. Cheapest if it happens, and out of our hands if it does not.
 2. Vendor the DOT layer. It is a serialiser over the parser's output; the hard part is the parser, and the parser is what the 93 KB already is.
 3. Accept the engine twice for now and remove one later. Costs 1.4 MiB and needs somebody to come back.
+
+Taken instead: a fourth, found while building it. The renderer reaches `@viz-js/viz` only for SVG, so `packages/web/build.ts` resolves that import to a stub at bundle time and the entry that asks for DOT never carries the engine. `dbml.js` measured 97.44 KB built. `tests/repo/bundles.test.ts` holds a ceiling per bundle, so removing the stub fails a test rather than quietly doubling the engine.
 
 ## Rejected renderers
 
