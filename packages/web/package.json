@@ -1,6 +1,6 @@
 {
   "name": "@akapen/web",
-  "version": "0.1.0-rc.2",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@akapen/shared": "workspace:*",
-    "mermaid": "^11.16.1",
+    "mermaid": "^11.17.0",
     "valibot": "^1.4.2"
   },
   "devDependencies": {

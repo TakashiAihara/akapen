@@ -4,7 +4,7 @@
  * Every case here is behaviour that actually broke and was caught by a person or by
  * CodeRabbit. The storage-layer tests caught none of them, so these look at the DOM.
  */
-import type { Page } from '@playwright/test';
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { AUTH, expect, test } from './fixtures.ts';
 
 const A = { rail: '#railAnchored .bubble', draft: '#rail .bubble.draft', ta: '#rail .bubble.draft textarea' };
@@ -26,6 +26,42 @@ async function openDraft(page: Page, rowIndex = 1) {
   await row.hover();
   await row.locator('.add').click();
   await expect(page.locator(A.ta)).toBeFocused();
+}
+
+/** Two comments on adjacent list items, so the second sits right under the first. */
+async function twoAdjacent(
+  request: APIRequestContext,
+  url: string,
+  bodies: [string, string],
+  reply?: string,
+): Promise<void> {
+  for (const [i, body] of bodies.entries()) {
+    const posted = await request.post(`${url}/api/comments`, {
+      headers: AUTH,
+      data: { startLine: 14 + i, endLine: 14 + i, body },
+    });
+    expect(posted.ok()).toBe(true);
+    if (reply === undefined) continue;
+    const { id } = ((await posted.json()) as { comment: { id: string } }).comment;
+    await request.post(`${url}/api/comments/${id}/replies`, { headers: AUTH, data: { body: reply } });
+  }
+}
+
+/** The first bubble ends above the second. Retried, since the second slides into place. */
+async function expectClear(first: Locator, next: Locator) {
+  await expect(async () => {
+    const a = await first.boundingBox();
+    const b = await next.boundingBox();
+    expect(a && b && a.y + a.height <= b.y).toBe(true);
+  }).toPass({ timeout: 1_000 });
+}
+
+const resolve = (b: Locator) => b.getByRole('button', { name: 'Resolve' });
+
+/** A diagram drawn late lays the rail out again, which would hide an overlap. */
+async function openSettled(page: Page, url: string) {
+  await page.goto(url);
+  await expect(page.locator('#doc svg')).toHaveCount(2, { timeout: 15_000 });
 }
 
 async function post(page: Page, body: string) {
@@ -175,10 +211,12 @@ test('freezes the document until a round is cut, and keeps the feedback after', 
   await expect(page.locator('#count')).toContainText('1 earlier');
 });
 
-test('says the round moved when another screen cuts it, and keeps the draft', async ({ page, akapen }) => {
-  // akapen is served on 0.0.0.0 and read from a phone and a laptop at once. The screen
-  // that did not click used to keep the old line numbers with nothing saying so, and
-  // every comment written on it came back refused (#100).
+test('takes a comment on a screen another one moved past, and files it on that round', async ({
+  page,
+  akapen,
+}) => {
+  // A person reviews while an agent writes and rounds are cut elsewhere. A comment written
+  // on a screen left behind is a review somebody already wrote, so it must go through.
   const other = await page.context().newPage();
   await other.goto(akapen.url);
   await expect(other.locator('.row').first()).toBeVisible();
@@ -194,35 +232,141 @@ test('says the round moved when another screen cuts it, and keeps the draft', as
   await expect(page.locator('#doc')).not.toContainText('added while both screens were open');
 
   await openDraft(page);
-  await page.locator(A.ta).fill('written against the old round');
-  await page.locator(`${A.draft} button.primary`).click();
-  await expect(page.locator(A.draft)).toContainText('round moved');
-  await expect(page.locator(A.ta)).toHaveValue('written against the old round');
+  await post(page, 'written against the old round');
+  await expect(page.locator(A.rail)).toHaveCount(1);
+  await expect(page.locator(A.rail)).toContainText('written against the old round');
+  await expect(page.locator('#round')).toHaveText('R001'); // nothing on screen moved to take it
 
-  // Moving on is a click. The text survives it; the range does not, because those line
-  // numbers were read from a document that is no longer on screen.
+  // On the current round it is feedback from an earlier one, like any other.
   await page.locator('#loadCurrent').click();
   await expect(page.locator('#round')).toHaveText('R002');
-  await expect(page.locator('#movedBar')).toBeHidden();
-  await expect(page.locator(A.ta)).toHaveValue('written against the old round');
+  await expect(page.locator('#railCarried .bubble')).toContainText('written against the old round');
+});
+
+test('keeps its own rail when resolving or replying on a screen another one moved past', async ({
+  page,
+  akapen,
+}) => {
+  // #175: the answer to a resolve or a reply carries the current round's comments.
+  await openDraft(page);
+  await post(page, 'on the old round');
+  await openDraft(page, 2);
+  await post(page, 'also on the old round');
+  await expect(page.locator(A.rail)).toHaveCount(2);
+
+  const other = await page.context().newPage();
+  await other.goto(akapen.url);
+  await expect(other.locator('.row').first()).toBeVisible();
+  akapen.append('\n## added while both screens were open\n');
+  await other.locator('#nextRound').click();
+  await expect(other.locator('#round')).toHaveText('R002');
+  await expect(page.locator('#movedBar')).toBeVisible();
+
+  // A reply: the thread grows, and the rail is still this round's two comments, not R002's.
+  const first = page.locator(A.rail).filter({ hasText: 'on the old round' }).first();
+  await first.hover();
+  await first.locator('.reply-input').fill('answered on the old screen');
+  await first.locator('.reply-send').click();
+  await expect(first.locator('.reply-body')).toHaveText('answered on the old screen');
+  await expect(page.locator(A.rail)).toHaveCount(2);
+  await expect(page.locator('#railCarried .bubble')).toHaveCount(0);
+
+  // A resolve: the one comment is marked, and the other is still there beside it.
+  await page
+    .locator(A.rail)
+    .filter({ hasText: 'also on the old round' })
+    .getByRole('button', { name: 'Resolve' })
+    .click();
+  await expect(
+    page.locator(A.rail).filter({ hasText: 'also on the old round' }).getByRole('button', { name: 'Reopen' }),
+  ).toBeVisible();
+  await expect(page.locator(A.rail)).toHaveCount(2);
+  await expect(page.locator('#railCarried .bubble')).toHaveCount(0);
+  await expect(page.locator('#round')).toHaveText('R001');
+});
+
+test('takes a resolve on a carried comment on a screen another one moved past', async ({ page, akapen }) => {
+  // The resolved comment is in neither of the answer's lists, so it has to come from the
+  // answer's own `comment`. It leaves the carried rail, as on a screen that is current.
+  await openDraft(page);
+  await post(page, 'carried from R001');
+  akapen.append('\n## second round\n');
+  await page.locator('#nextRound').click();
+  await expect(page.locator('#round')).toHaveText('R002');
+  await expect(page.locator('#railCarried .bubble')).toHaveCount(1);
+  // One of R002's own, so taking the whole answer would be seen: on R003 it is carried,
+  // and R002's own rail would empty.
+  await openDraft(page, 2);
+  await post(page, 'on R002');
+  await expect(page.locator(A.rail)).toHaveCount(1);
+
+  const other = await page.context().newPage();
+  await other.goto(akapen.url);
+  await expect(other.locator('.row').first()).toBeVisible();
+  akapen.append('\n## third round\n');
+  await other.locator('#nextRound').click();
+  await expect(other.locator('#round')).toHaveText('R003');
+  await expect(page.locator('#movedBar')).toBeVisible();
+
+  await page
+    .locator('#railCarried .bubble')
+    .filter({ hasText: 'carried from R001' })
+    .getByRole('button', { name: 'Resolve' })
+    .click();
+  await expect(page.locator('#railCarried .bubble')).toHaveCount(0);
+  await expect(page.locator(A.rail)).toHaveCount(1);
+  await expect(page.locator(A.rail)).toContainText('on R002');
+  await expect(page.locator('#round')).toHaveText('R002');
+});
+
+test('keeps a draft when the screen moves to another round, and asks for the lines again', async ({
+  page,
+  akapen,
+}) => {
+  const other = await page.context().newPage();
+  await other.goto(akapen.url);
+  await expect(other.locator('.row').first()).toBeVisible();
+  akapen.append('\n## added while both screens were open\n');
+  await other.locator('#nextRound').click();
+  await expect(page.locator('#movedBar')).toBeVisible();
+
+  await openDraft(page);
+  await page.locator(A.ta).fill('half written');
+
+  // The text survives the swap; the range does not, because those line numbers were read
+  // from a document that is no longer on screen.
+  await page.locator('#loadCurrent').click();
+  await expect(page.locator('#round')).toHaveText('R002');
+  await expect(page.locator(A.ta)).toHaveValue('half written');
   await expect(page.locator(A.draft)).toContainText('pick the lines again');
 
-  await page.locator(`${A.draft} button.primary`).click();
-  await expect(page.locator(A.draft)).toHaveCount(1); // still refused, and still nothing sent
-  await expect(page.locator(A.rail)).toHaveCount(1); // the draft, not a stored comment
-
-  // Picking a range again carries the text over, and that goes through.
   await openDraft(page, 2);
-  await expect(page.locator(A.ta)).toHaveValue('written against the old round');
+  await expect(page.locator(A.ta)).toHaveValue('half written');
   await page.locator(`${A.draft} button.primary`).click();
   await expect(page.locator(A.draft)).toHaveCount(0);
   await expect(page.locator(A.rail)).toHaveCount(1);
 });
 
+test('takes a comment while an earlier round is open in history', async ({ page, akapen }) => {
+  akapen.append('\n## Added\n\nmore text.\n');
+  await page.locator('#nextRound').click();
+  await page.locator('#roundPick').selectOption('1');
+  await expect(page.locator('#historyBar')).toBeVisible();
+
+  await openDraft(page);
+  await post(page, 'about R001, from history');
+  await expect(page.locator(A.rail)).toContainText('about R001, from history');
+  await expect(page.locator('#historyBar')).toBeVisible();
+  await expect(page.locator('#round')).toHaveText('R001');
+
+  await page.locator('#backToCurrent').click();
+  await expect(page.locator('#railCarried .bubble')).toContainText('about R001, from history');
+});
+
 test('does not let a slow reply hide a round that moved while it was in flight', async ({ page, akapen }) => {
   // The stream and the replies are separate channels with no order between them. A
   // /api/doc answer that left before a newer round opened must not walk the number back
-  // and quietly hide the notice, leaving a screen that cannot comment and does not say so.
+  // and quietly hide the notice, leaving a screen behind with nothing saying so.
   const other = await page.context().newPage();
   await other.goto(akapen.url);
   await expect(other.locator('.row').first()).toBeVisible();
@@ -248,7 +392,7 @@ test('does not let a slow reply hide a round that moved while it was in flight',
   await expect(other.locator('#round')).toHaveText('R003');
 
   // The answer lands carrying R002, which is what this screen now shows — and the notice
-  // has to stay, because the server is on R003 and comments from here are still refused.
+  // has to stay, because the server is on R003 and comments from here are filed on R002.
   await expect(page.locator('#round')).toHaveText('R002');
   await expect(page.locator('#movedBar')).toBeVisible();
   await expect(page.locator('#movedBar')).toContainText('R003');
@@ -311,13 +455,147 @@ test('replies to a comment, and keeps the thread on a comment carried past a rou
   await expect(carried).toBeVisible();
   await expect(carried.locator('.reply-body')).toHaveText('reworded');
 
-  // A closed round is read-only for the document, not for the conversation. Hover, not
+  // A closed round still takes replies. Hover, not
   // click: clicking a carried bubble opens that round's history, so a form that needed a
   // click to appear could never be reached with a mouse.
   await carried.hover();
+  // Opened in place on hover, since it never becomes active.
+  expect(await carried.locator('.bubble-body').evaluate((b) => getComputedStyle(b).maxHeight)).toBe('none');
   await carried.locator('.reply-input').fill('still open because X');
   await carried.locator('.reply-send').click();
   await expect(page.locator('#railCarried .bubble').first().locator('.reply-body')).toHaveCount(2);
+});
+
+test('takes the keyboard through each bubble forwards and back, never into a folded body (#246)', async ({
+  page,
+  akapen,
+  request,
+}) => {
+  // Folded bodies and replies are scroll boxes, which the browser would make stops of their
+  // own; landing there neither opened the bubble nor kept the focus in it once it opened.
+  const long = Array.from({ length: 40 }, (_, i) => `line ${i + 1} of a long text`).join('\n');
+  await twoAdjacent(request, akapen.url, [long, long], long);
+  await openSettled(page, akapen.url);
+  const [first, next] = [page.locator(A.rail).first(), page.locator(A.rail).nth(1)];
+
+  await first.focus();
+  await expect(first).toHaveClass(/\bactive\b/);
+  for (const stop of [resolve(first), first.locator('.reply-input'), next]) {
+    await page.keyboard.press('Tab');
+    await expect(stop).toBeFocused();
+  }
+  await expect(next).toHaveClass(/\bactive\b/);
+
+  // Back from the second: the first is folded again, its reply box hidden, so its Resolve
+  // and then the bubble itself, which opens it.
+  for (const stop of [resolve(first), first]) {
+    await page.keyboard.press('Shift+Tab');
+    await expect(stop).toBeFocused();
+  }
+  await expect(first).toHaveClass(/\bactive\b/);
+
+  // From the Resolve of a bubble that is not active, on to its reply box.
+  await resolve(next).focus();
+  await expect(next).not.toHaveClass(/\bactive\b/);
+  await page.keyboard.press('Tab');
+  await expect(next.locator('.reply-input')).toBeFocused();
+});
+
+test('opens a long comment for a keyboard reader who tabs onto its bubble', async ({
+  page,
+  akapen,
+  request,
+}) => {
+  // The keyboard's way in: focus on the bubble makes it active, which opens its body.
+  const long = Array.from({ length: 40 }, (_, i) => `line ${i + 1} of a long comment`).join('\n');
+  await twoAdjacent(request, akapen.url, [long, 'the next remark']);
+  await openSettled(page, akapen.url);
+  const bubble = page.locator(A.rail).first();
+  await bubble.focus();
+  await expect(bubble).toHaveClass(/\bactive\b/);
+  const open = await bubble
+    .locator('.bubble-body')
+    .evaluate((el) => ({ shown: el.clientHeight, full: el.scrollHeight }));
+  expect(open.shown).toBe(open.full);
+  // Forty lines taller, and the next one moved down for it rather than drawn over.
+  await expectClear(bubble, page.locator(A.rail).nth(1));
+});
+
+test('moves the next bubble down when a reply box is made taller by hand (#246)', async ({
+  page,
+  akapen,
+  request,
+}) => {
+  await twoAdjacent(request, akapen.url, ['a remark', 'the next remark']);
+  await openSettled(page, akapen.url);
+  const [first, next] = [page.locator(A.rail).first(), page.locator(A.rail).nth(1)];
+  await first.click();
+  await expect(first.locator('.reply-input')).toBeVisible();
+  await expectClear(first, next);
+  // What dragging the resize handle does: only the box's height changes, and no input runs.
+  await first.locator('.reply-input').evaluate((ta) => {
+    (ta as HTMLElement).style.height = '200px';
+  });
+  await expectClear(first, next);
+});
+
+test('keeps a bubble that shows its reply form on hover or focus clear of the next one (#246)', async ({
+  page,
+  akapen,
+  request,
+}) => {
+  await twoAdjacent(request, akapen.url, ['remark on line 14', 'remark on line 15']);
+  await openSettled(page, akapen.url);
+  const [first, next] = [page.locator(A.rail).first(), page.locator(A.rail).nth(1)];
+
+  // Hover shows the form on a bubble that is not active, so nothing else re-lays the rail.
+  await first.hover();
+  await expect(first.locator('.reply-form')).toBeVisible();
+  await expect(first).not.toHaveClass(/\bactive\b/);
+  await expectClear(first, next);
+
+  // :focus-within does the same, from a button inside the bubble.
+  await page.mouse.move(0, 0);
+  await first.getByRole('button', { name: 'Resolve' }).focus();
+  await expect(first.locator('.reply-form')).toBeVisible();
+  await expect(first).not.toHaveClass(/\bactive\b/);
+  await expectClear(first, next);
+});
+
+test('folds a long reply until its bubble is being read, the way a long comment is folded', async ({
+  page,
+  akapen,
+  request,
+}) => {
+  const posted = await request.post(`${akapen.url}/api/comments`, {
+    headers: AUTH,
+    data: { startLine: 10, endLine: 10, body: 'short remark' },
+  });
+  expect(posted.ok()).toBe(true);
+  const { id } = ((await posted.json()) as { comment: { id: string } }).comment;
+  // Replies run about ten times longer than comments (#160); forty lines is well past 12em.
+  const long = Array.from({ length: 40 }, (_, i) => `line ${i + 1} of a long answer`).join('\n');
+  await request.post(`${akapen.url}/api/comments/${id}/replies`, { headers: AUTH, data: { body: long } });
+
+  await page.goto(akapen.url);
+  const reply = page.locator('.bubble').first().locator('.reply-body');
+  await expect(reply).toHaveCount(1);
+  const folded = await reply.evaluate((el) => ({ shown: el.clientHeight, full: el.scrollHeight }));
+  expect(folded.shown).toBeLessThan(folded.full);
+
+  // Focus on the bubble makes it active, which opens its replies too.
+  await page.locator('.bubble').first().focus();
+  await expect(page.locator('.bubble').first()).toHaveClass(/\bactive\b/);
+  const open = await reply.evaluate((el) => ({ shown: el.clientHeight, full: el.scrollHeight }));
+  expect(open.shown).toBe(open.full);
+
+  // Answering it rebuilds the rail; the bubble being read stays open.
+  const bubble = page.locator('.bubble').first();
+  await bubble.locator('.reply-input').fill('a second reply');
+  await bubble.locator('.reply-send').click();
+  await expect(bubble.locator('.reply-body')).toHaveCount(2);
+  const after = await reply.first().evaluate((el) => ({ shown: el.clientHeight, full: el.scrollHeight }));
+  expect(after.shown).toBe(after.full);
 });
 
 test('replies from the history view without swapping the round on screen', async ({ page, akapen }) => {
@@ -343,7 +621,7 @@ test('replies from the history view without swapping the round on screen', async
   await expect(page.locator('#railAnchored .bubble').first().locator('.reply-body')).toHaveText(
     'answered on the old round',
   );
-  // Still R001, still read-only.
+  // Still R001.
   await expect(page.locator('#historyBar')).toBeVisible();
   await expect(page.locator('#round')).toHaveText('R001');
 });
@@ -463,4 +741,27 @@ test('leaves + hidden outside the row, so the wider gutter is not a hover trap',
   const otherBox = (await other.boundingBox())!;
   expect(await addOpacityAt(page, row, gutter.x + 4, otherBox.y + 4), 'the gutter of another row').toBe('0');
   expect(await addOpacityAt(page, row, otherBox.x + 40, otherBox.y + 4), 'the text of another row').toBe('0');
+});
+
+test('marks a reply sent with a session as the agent, and names the session', async ({
+  page,
+  request,
+  akapen,
+}) => {
+  const session = '00000000-0000-4000-8000-000000000000';
+  const res = await request.post(`${akapen.url}/api/comments`, {
+    headers: AUTH,
+    data: { startLine: 10, endLine: 10, body: 'about this line' },
+  });
+  const { comment } = (await res.json()) as { comment: { id: string } };
+  await request.post(`${akapen.url}/api/comments/${comment.id}/replies`, {
+    headers: { ...AUTH, 'x-akapen-session': session },
+    data: { body: 'fixed' },
+  });
+
+  await page.goto(akapen.url);
+  const reply = page.locator('.reply').first();
+  await expect(reply.locator('.kind')).toHaveText('agent');
+  await expect(reply.locator('.session')).toHaveText(session.slice(0, 8));
+  await expect(reply.locator('.session')).toHaveAttribute('title', session);
 });

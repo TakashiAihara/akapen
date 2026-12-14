@@ -1,6 +1,6 @@
 {
   "name": "@akapen/server",
-  "version": "0.1.0-rc.2",
+  "version": "0.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -12,7 +12,7 @@
     "@akapen/shared": "workspace:*",
     "@akapen/web": "workspace:*",
     "@hono/valibot-validator": "^0.6.1",
-    "hono": "^4.13.2",
+    "hono": "^4.13.4",
     "valibot": "^1.4.2"
   }
 }

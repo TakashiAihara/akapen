@@ -8,6 +8,7 @@
  */
 import { buildDoc } from '@akapen/core/blocks';
 import { describe, expect, it } from 'vitest';
+import { documentTitle, isDocumentHeading } from '@akapen/shared/title';
 import { pageTitle } from '../src/title.ts';
 
 const doc = (source: string, path = '/home/x/notes/20-auth.md') => buildDoc(path, source);
@@ -77,7 +78,68 @@ describe('pageTitle', () => {
     expect(pageTitle(doc('A paragraph.\n', '/a/very/long/path/note.md'))).toBe('note.md — akapen');
   });
 
+  it('falls back to the file name when the only heading is quoted', () => {
+    expect(pageTitle(doc('> # Quoted\n'))).toBe('20-auth.md — akapen');
+  });
+
   it('is the brand alone when there is neither a heading nor a name', () => {
     expect(pageTitle(doc('A paragraph.\n', ''))).toBe('akapen');
+  });
+});
+
+/**
+ * What `/api/status` reports. Here beside pageTitle rather than in packages/shared, which
+ * has no parser to build a document with.
+ */
+describe('documentTitle', () => {
+  it('is the first heading with the markup taken off', () => {
+    expect(documentTitle(doc('# The **rail**\n\n# Second\n'))).toBe('The rail');
+  });
+
+  it('is empty rather than the file name when there is no top-level heading', () => {
+    expect(documentTitle(doc('## Only a subheading\n'))).toBe('');
+  });
+
+  it('passes over a heading inside a quote to the one the document stands under', () => {
+    expect(documentTitle(doc('> # Quoted\n\n# Real\n'))).toBe('Real');
+  });
+
+  it('passes over a heading inside a list item', () => {
+    expect(documentTitle(doc('- # Listed\n\n# Real\n'))).toBe('Real');
+  });
+
+  it('is empty when the only top-level heading is quoted', () => {
+    expect(documentTitle(doc('> # Quoted\n\nA paragraph.\n'))).toBe('');
+  });
+
+  it('passes over a heading that follows a nested quote inside the same quote', () => {
+    expect(documentTitle(doc('> > Nested\n>\n> # Quoted\n\n# Real\n'))).toBe('Real');
+  });
+
+  it('is empty when the only top-level heading is in a list', () => {
+    expect(documentTitle(doc('- # Listed\n\nA paragraph.\n'))).toBe('');
+  });
+});
+
+describe('isDocumentHeading', () => {
+  // A link reference definition is a line no token covers, so it is filled in as a gap
+  // line, and an unquoted one: a bare `>` would be quoted, and so false for the old
+  // predicate as well, which would leave the gap-line half of this checking nothing.
+  const blocks = buildDoc(
+    '/home/x/n.md',
+    '---\nstatus: draft\n---\n\n[a]: http://x\n\nText.\n\n- # Listed\n\n# Real\n\n> # Quoted\n',
+  ).blocks;
+
+  it('answers false for paragraphs, frontmatter and gap lines, though they stand outside any quote or list (#202)', () => {
+    const others = blocks.filter((b) => b.kind !== 'heading');
+    // Each kind is there, unquoted and at depth 0, so the answer below is about them.
+    expect(others.some((b) => b.kind === 'frontmatter' && !b.quoted && b.depth === 0)).toBe(true);
+    expect(others.some((b) => b.flags.includes('gap') && !b.quoted && b.depth === 0)).toBe(true);
+    expect(others.some((b) => b.kind === 'paragraph' && b.flags.length === 0 && b.depth === 0)).toBe(true);
+    expect(others.filter(isDocumentHeading)).toEqual([]);
+  });
+
+  it('answers true for a top-level heading, and false for a quoted or a listed one', () => {
+    expect(blocks.filter(isDocumentHeading).map((b) => b.startLine)).toEqual([11]);
   });
 });

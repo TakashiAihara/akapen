@@ -3,6 +3,7 @@
 import MarkdownIt, { type Token } from 'markdown-it';
 import type { Block, BlockKind, Doc } from '@akapen/shared';
 import hljs from 'highlight.js';
+import { documentFileSrc } from './files.ts';
 
 /**
  * html: false. HTML written directly in the markdown is escaped and shown as text.
@@ -14,8 +15,27 @@ import hljs from 'highlight.js';
  *
  * Leaving a hole for non-markdown to slip into a markdown reader buys less than
  * closing it.
+ *
+ * A second thing rests on this now. `plainText` in packages/shared/src/inline-text.ts
+ * takes the markup off a heading with a regex that ends a tag at the first `>`,
+ * without tracking quotes. It is sound only because markdown-it never writes a raw
+ * `>` inside an attribute — it emits `&gt;`, or `%3E` in a URL. Turn html on and one
+ * gets through, and the tab title and the outline row both stop at it mid-heading.
  */
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false });
+
+/**
+ * A relative image points at the server's file route, which resolves it against the
+ * document (#81). Left as written, the browser would resolve it against `/` and a `..`
+ * in it would be normalised away before it ever reached the server.
+ */
+const renderImage = md.renderer.rules['image']!;
+md.renderer.rules['image'] = (tokens, idx, options, env, self) => {
+  const token = tokens[idx]!;
+  const src = documentFileSrc(String(token.attrGet('src') ?? ''));
+  if (src !== null) token.attrSet('src', src);
+  return renderImage(tokens, idx, options, env, self);
+};
 
 /**
  * crit enables typographer, so "..." in frontmatter turns into “...”. We keep the
@@ -113,7 +133,30 @@ function highlight(code: string, lang: string): string {
   return esc(code);
 }
 
-type Ctx = { lines: string[]; out: Block[]; depth: number; quoted: boolean };
+/**
+ * The lines inside a quote or a list item (1-based, inclusive), with the depth and quoted
+ * state of what is there. For a quote that is every line it spans; a list item records
+ * two, its marker line at its own depth and the lines after it one deeper. Kept so a
+ * line no token covers can take its state from the container it sits in, as every
+ * other line there does (#203).
+ */
+type Container = { start: number; end: number; depth: number; quoted: boolean };
+
+/**
+ * The last line (1-based) of a code block, a table or a list (`mark`), or of a list item,
+ * which its list may go on after (`mark` false). Placed on rows once every row, the gap
+ * rows included, is in (placeEnds).
+ */
+type End = { line: number; mark: boolean };
+
+type Ctx = {
+  lines: string[];
+  out: Block[];
+  depth: number;
+  quoted: boolean;
+  containers: Container[];
+  ends: End[];
+};
 
 function rawRange(lines: string[], startLine: number, endLine: number): string {
   return lines.slice(startLine - 1, endLine).join('\n');
@@ -126,6 +169,58 @@ function push(ctx: Ctx, b: Omit<Block, 'text' | 'depth' | 'quoted'> & Partial<Pi
     text: b.text ?? rawRange(ctx.lines, b.startLine, b.endLine),
     ...b,
   } as Block);
+}
+
+/** Record where `token` ends: a block to mark (`mark`), or an item to clear (see End). */
+function endAt(ctx: Ctx, token: Token, mark: boolean): void {
+  const [, e] = token.map ?? [0, 0];
+  ctx.ends.push({ line: e, mark });
+}
+
+/**
+ * The last row the page shows that starts at or before `line`, skipping a table's hidden
+ * delimiter row and a quote's blank line (`>`). A list's and an item's lines run on over
+ * every blank line after them, and in a quote each is a gap row: a paragraph of its own,
+ * whose own margin already spaces it, so marking it left the block before it tight
+ * against it (#242). The row found is inside the block that ends there, as no lower bound
+ * checks, because the first line of every block and item recorded holds a row of its own
+ * (its marker, fence, header or code).
+ */
+function lastShownBy(rows: Block[], line: number): Block | undefined {
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid]!.startLine <= line) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo - 1; i >= 0; i--) {
+    const row = rows[i]!;
+    const blankQuote = row.flags.includes('gap') && /^[\s>]*$/.test(row.text);
+    if (!row.flags.includes('table-separator') && !blankQuote) return row;
+  }
+  return undefined;
+}
+
+/**
+ * Mark the row a code block, a table or a list ends on with `block-end`, so the page can
+ * leave a paragraph's space after it (#92, #227). The parser decides it rather than the
+ * page reading row kinds: the kinds cannot tell a list's next item from a new list, and
+ * the last row of a table can be its hidden delimiter row (#242). The mark goes on the last
+ * row shown: for a list ending in an empty item that is the item's gap row, not the item
+ * before it, which would leave the space inside the list.
+ *
+ * In recorded order, so what is inside comes first: every item takes the mark off the end
+ * of what it holds, as the next item follows tightly, and the list then puts it back on
+ * its own end. The document's last row has nothing after it to space from.
+ */
+function placeEnds(rows: Block[], ends: End[], lineCount: number): void {
+  for (const { line, mark } of [...ends, { line: lineCount, mark: false }]) {
+    const row = lastShownBy(rows, line);
+    if (!row) continue;
+    row.flags = row.flags.filter((f) => f !== 'block-end');
+    if (mark) row.flags.push('block-end');
+  }
 }
 
 function findClose(tokens: Token[], openIdx: number): number {
@@ -170,7 +265,12 @@ function walkFence(token: Token, ctx: Ctx): void {
     return;
   }
 
-  const codeLines = splitHighlighted(highlight(token.content.replace(/\n$/, ''), info));
+  // An empty fence has no lines. Splitting '' gives one, which took the closing fence's
+  // line as content and left the block without its last row (#262) — or, unclosed at the
+  // end of the file, made a row for a line that does not exist.
+  const sourceLines = token.content === '' ? [] : token.content.replace(/\n$/, '').split('\n');
+  // Highlighting keeps every newline, so its lines match the source lines one for one.
+  const codeLines = splitHighlighted(highlight(sourceLines.join('\n'), info));
   // opening fence line
   push(ctx, {
     startLine,
@@ -179,18 +279,23 @@ function walkFence(token: Token, ctx: Ctx): void {
     html: `<div class="code-line code-fence">${esc(ctx.lines[startLine - 1] ?? '')}</div>`,
     flags: ['code-first'],
   });
-  codeLines.forEach((h, i) => {
+  // Empty is decided from the source: in the highlighted HTML an empty line inside a
+  // multi-line token is the token's span with nothing in it, which drew a row with no
+  // height. The copy button reads the marks (#243): the non-breaking space an empty row
+  // is drawn with is also what a line holding only that character looks like.
+  sourceLines.forEach((line, i) => {
     const ln = startLine + 1 + i;
+    const empty = line === '';
     push(ctx, {
       startLine: ln,
       endLine: ln,
       kind: 'code',
-      html: `<div class="code-line"><code>${h || '&nbsp;'}</code></div>`,
-      flags: [],
+      html: `<div class="code-line"><code>${empty ? '&nbsp;' : codeLines[i]}</code></div>`,
+      flags: empty ? ['code-content', 'code-empty'] : ['code-content'],
     });
   });
   const lastLine = endLine;
-  if (lastLine > startLine + codeLines.length) {
+  if (lastLine > startLine + sourceLines.length) {
     push(ctx, {
       startLine: lastLine,
       endLine: lastLine,
@@ -199,6 +304,8 @@ function walkFence(token: Token, ctx: Ctx): void {
       flags: ['code-last'],
     });
   }
+  // A mermaid block, returned above, is not marked as a block: it keeps a margin of its own.
+  endAt(ctx, token, true);
 }
 
 /** Split a table into one block per row. `table-layout: fixed` keeps columns aligned across rows. */
@@ -237,20 +344,21 @@ function walkTable(tokens: Token[], openIdx: number, ctx: Ctx): number {
       });
       // The separator row (|---|---|) produces no token, so add it explicitly after the header
       if (isHeader) {
-        const sepLine = e + 1;
-        if (/^\s*\|?[\s:|-]+\|?\s*$/.test(ctx.lines[sepLine - 1] ?? '')) {
-          push(ctx, {
-            startLine: sepLine,
-            endLine: sepLine,
-            kind: 'table-row',
-            html: '<div class="table-separator"></div>',
-            flags: ['table-separator'],
-          });
-        }
+        // markdown-it makes a table only when the delimiter row follows the header, so the
+        // next line is it. Not read back from the source: its quote markers (`>`, and nested
+        // ones spaced apart) made a pattern miss it, and it was filled in as a gap line (#222).
+        push(ctx, {
+          startLine: e + 1,
+          endLine: e + 1,
+          kind: 'table-row',
+          html: '<div class="table-separator"></div>',
+          flags: ['table-separator'],
+        });
       }
       i = trClose;
     }
   }
+  endAt(ctx, tokens[openIdx]!, true);
   return closeIdx;
 }
 
@@ -291,13 +399,30 @@ function walkList(tokens: Token[], openIdx: number, ctx: Ctx): number {
     // Send the remaining children (nested lists, tables, fences, quotes, continuation
     // paragraphs) through the same walk. Enumerating kinds always misses something —
     // it broke on a real note that had a table inside a list.
+    // Two containers: the marker line at the item's own depth, the lines after it one
+    // deeper. Anything opened on the marker line (a nested item, a quote) is recorded
+    // after these, so it wins on that line.
+    if (t.map) {
+      const line = t.map[0] + 1;
+      ctx.containers.push({ start: line, end: line, depth: ctx.depth, quoted: ctx.quoted });
+      ctx.containers.push({ start: line + 1, end: t.map[1], depth: ctx.depth + 1, quoted: ctx.quoted });
+    }
     ctx.depth++;
     walk(tokens.slice(restStart, itemClose), ctx);
     ctx.depth--;
 
+    // A block that ends an item ends the item, not the list: no space is asked for before
+    // the next item. The last item's end is the list's, marked below.
+    endAt(ctx, t, false);
+
     index++;
     i = itemClose;
   }
+
+  // Whatever kind the list's last row is (an item, or code or a table inside one), so the
+  // page spaces the way out of the list as it spaces the way in (#92). A list that follows
+  // it is another list, not more of this one, and is spaced from it too (#242).
+  endAt(ctx, open, true);
   return closeIdx;
 }
 
@@ -349,9 +474,13 @@ function walk(tokens: Token[], ctx: Ctx): void {
         break;
       case 'blockquote_open': {
         const closeIdx = findClose(tokens, i);
+        // Restore rather than clear: leaving `> > inner` is still inside the outer quote (#197).
+        const outer = ctx.quoted;
         ctx.quoted = true;
+        if (t.map)
+          ctx.containers.push({ start: t.map[0] + 1, end: t.map[1], depth: ctx.depth, quoted: true });
         walk(tokens.slice(i + 1, closeIdx), ctx);
-        ctx.quoted = false;
+        ctx.quoted = outer;
         i = closeIdx;
         break;
       }
@@ -369,6 +498,7 @@ function walk(tokens: Token[], ctx: Ctx): void {
             flags: [],
           });
         }
+        endAt(ctx, t, true);
         break;
       }
       case 'hr': {
@@ -396,7 +526,7 @@ export function buildDoc(path: string, source: string): Doc {
     body = blanked.join('\n');
   }
 
-  const ctx: Ctx = { lines, out, depth: 0, quoted: false };
+  const ctx: Ctx = { lines, out, depth: 0, quoted: false, containers: [], ends: [] };
   walk(md.parse(body, {}), ctx);
 
   // Pick up lines that produce no token (a bare "> " inside a quote, for example).
@@ -405,10 +535,18 @@ export function buildDoc(path: string, source: string): Doc {
   // is not on the screen.
   const covered = new Set<number>();
   for (const b of out) for (let ln = b.startLine; ln <= b.endLine; ln++) covered.add(ln);
+  // The innermost container holding a line is the last one recorded that holds it: the
+  // walk records a container before what is inside it. Not the one that starts last — a
+  // list item's starts after its marker line, so a quote opened on that line starts
+  // first and is still inside it. Filled once in recorded order rather than searched per
+  // line, which on a note of many empty items was quadratic. Outside every container:
+  // top level, unquoted.
+  const innermost: (Container | undefined)[] = [];
+  for (const c of ctx.containers) for (let ln = c.start; ln <= c.end; ln++) innermost[ln] = c;
   for (let ln = 1; ln <= lines.length; ln++) {
     const raw = lines[ln - 1]!;
     if (!raw.trim() || covered.has(ln)) continue;
-    const quoted = /^\s*>/.test(raw);
+    const inside = innermost[ln];
     const stripped = raw.replace(/^\s*>+\s?/, '');
     out.push({
       startLine: ln,
@@ -416,12 +554,13 @@ export function buildDoc(path: string, source: string): Doc {
       kind: 'paragraph',
       html: stripped.trim() ? `<p>${md.renderInline(stripped)}</p>` : '<p class="gap-line"></p>',
       text: raw,
-      depth: 0,
-      quoted,
+      depth: inside?.depth ?? 0,
+      quoted: inside?.quoted ?? false,
       flags: ['gap'],
     });
   }
 
   out.sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine);
+  placeEnds(out, ctx.ends, lines.length);
   return { path, blocks: out, lineCount: lines.length };
 }
