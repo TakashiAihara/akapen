@@ -8,9 +8,13 @@
  * licence text fails before it is merged rather than when main is released.
  *
  * The package list comes from the bundler's own metafiles, not from package.json, so it
- * is exactly what was bundled: transitive packages included, dev-only ones left out.
+ * is exactly what was bundled: transitive packages included, dev-only ones left out. The
+ * Bun runtime that `--compile` wraps around them is in no metafile, so its own LICENSE.md
+ * (it statically links LGPL-2 JavaScriptCore) is fetched for the version .tool-versions
+ * pins and added as one more entry.
  */
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import type { Dirent } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,10 +24,11 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ROOT = join(HERE, '..');
 const OVERRIDES = join(HERE, 'licenses');
 const NOTICE_FILE = /^(licen[cs]e|copying|notice|third-party-notices)([-.][\w.-]*)?$/i;
-const SCRIPT_FILE = /\.(m?js|cjs|ts)$/;
+const SCRIPT_FILE = /\.([cm]?[jt]s|json|map)$/i;
 
 type Pkg = { name: string; version: string; license: string; texts: string[] };
-type Manifest = { name: string; version: string; license?: string };
+type Manifest = { name: string; version: string; license?: unknown };
+const key = (p: Pkg): string => `${p.name}\0${p.version}`;
 
 /** The package directory that owns a bundled file: the nearest package.json with a name. */
 function owner(file: string): string {
@@ -35,9 +40,17 @@ function owner(file: string): string {
   throw new Error(`no package.json above ${file}`);
 }
 
+/** Regular files only, in code-point order so the output is the same on every filesystem. */
+function files(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e: Dirent) => e.isFile())
+    .map((e) => e.name)
+    .toSorted();
+}
+
 /** The text under a README's "License" heading, for packages that ship no licence file. */
 function readmeLicence(dir: string): string | undefined {
-  const readme = readdirSync(dir).find((n) => /^readme(\.md)?$/i.test(n));
+  const readme = files(dir).find((n) => /^readme(\.md)?$/i.test(n));
   if (!readme) return undefined;
   const section = /^#+\s*licen[cs]e\s*$([\s\S]*?)(?=^#+\s|(?![\s\S]))/im.exec(
     readFileSync(join(dir, readme), 'utf8'),
@@ -54,30 +67,39 @@ export function collect(metas: Metafile[]): Pkg[] {
   const dirs = new Set<string>();
   for (const { path, cwd } of metas) {
     const { inputs } = JSON.parse(readFileSync(path, 'utf8')) as { inputs: Record<string, unknown> };
+    const before = dirs.size;
     for (const input of Object.keys(inputs)) {
       if (input.includes('node_modules/')) dirs.add(owner(resolve(cwd, input)));
     }
+    // Every bundle here pulls in third-party code, so none means the list went wrong.
+    if (dirs.size === before) throw new Error(`${path} bundled no third-party package`);
   }
   const pkgs: Pkg[] = [];
   const missing: string[] = [];
   for (const dir of dirs) {
     const m = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as Manifest;
-    const files = readdirSync(dir).filter((n) => NOTICE_FILE.test(n) && !SCRIPT_FILE.test(n));
+    const shipped = files(dir)
+      .filter((n) => NOTICE_FILE.test(n) && !SCRIPT_FILE.test(n))
+      .map((n) => readFileSync(join(dir, n), 'utf8').trim())
+      .filter(Boolean);
+    // The override is checked by hand, so it wins over a guess from the README.
     const override = join(OVERRIDES, `${m.name.replace('/', '__')}.txt`);
-    const texts = files.length
-      ? files.map((n) => readFileSync(join(dir, n), 'utf8').trim())
-      : [readmeLicence(dir) ?? (existsSync(override) ? readFileSync(override, 'utf8').trim() : '')].filter(
-          Boolean,
+    const texts = shipped.length
+      ? shipped
+      : [existsSync(override) ? readFileSync(override, 'utf8').trim() : readmeLicence(dir)].filter(
+          (t): t is string => Boolean(t),
         );
     if (texts.length === 0) missing.push(`${m.name}@${m.version}`);
-    pkgs.push({ name: m.name, version: m.version, license: m.license ?? 'see text', texts });
+    const license = typeof m.license === 'string' ? m.license : 'see text';
+    pkgs.push({ name: m.name, version: m.version, license, texts });
   }
   if (missing.length) {
     throw new Error(
       `no licence text for ${missing.join(', ')}: add the upstream licence as scripts/licenses/<name, / as __>.txt`,
     );
   }
-  return pkgs.toSorted((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+  // Code-point order, not localeCompare: the release hashes this file, so the locale must not matter.
+  return pkgs.toSorted((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
 }
 
 export function render(pkgs: Pkg[]): string {
@@ -87,12 +109,16 @@ export function render(pkgs: Pkg[]): string {
   return [
     head,
     ...pkgs.map(
-      (p) => `${'='.repeat(78)}\n${p.name} ${p.version} (${p.license})\n\n${p.texts.join('\n\n')}\n`,
+      (p) => `${'='.repeat(78)}\n${p.name} ${p.version} — ${p.license}\n\n${p.texts.join('\n\n')}\n`,
     ),
   ].join('\n');
 }
 
-/** Bundle the CLI and the browser side the way release.yml does, keeping only the metafiles. */
+/**
+ * Build the browser side, then compile the CLI, as release.yml does, keeping the metafiles.
+ * The browser side goes first because the CLI embeds its output; this rewrites
+ * packages/web/dist exactly as `bun run build:web` does.
+ */
 function metafiles(dir: string): Metafile[] {
   const run = (args: string[]) => {
     const r = Bun.spawnSync(args, { cwd: ROOT, stderr: 'pipe' });
@@ -100,27 +126,37 @@ function metafiles(dir: string): Metafile[] {
   };
   const cli = join(dir, 'cli.json');
   const web = join(dir, 'web.json');
+  run(['bun', 'run', '--cwd', 'packages/web', 'build', `--metafile=${web}`]);
   run([
     'bun',
     'build',
+    '--compile',
     'packages/cli/src/cli.ts',
-    '--target',
-    'bun',
-    '--outdir',
-    join(dir, 'cli'),
+    '--outfile',
+    join(dir, 'akapen'),
     `--metafile=${cli}`,
   ]);
-  run(['bun', 'run', '--cwd', 'packages/web', 'build', `--metafile=${web}`]);
   return [
     { path: cli, cwd: ROOT },
     { path: web, cwd: join(ROOT, 'packages', 'web') },
   ];
 }
 
+/** Bun's LICENSE.md at the version .tool-versions pins, the runtime release.yml compiles with. */
+async function bunRuntime(): Promise<Pkg> {
+  const version = /^bun\s+(\S+)$/m.exec(readFileSync(join(ROOT, '.tool-versions'), 'utf8'))?.[1];
+  if (!version) throw new Error('.tool-versions pins no bun version');
+  const url = `https://raw.githubusercontent.com/oven-sh/bun/bun-v${version}/LICENSE.md`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  const text = (await res.text()).trim();
+  return { name: 'bun (runtime)', version, license: 'MIT, links LGPL-2 JavaScriptCore', texts: [text] };
+}
+
 if (import.meta.main) {
   const dir = mkdtempSync(join(tmpdir(), 'akapen-notices-'));
   try {
-    process.stdout.write(render(collect(metafiles(dir))));
+    process.stdout.write(render([...collect(metafiles(dir)), await bunRuntime()]));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
