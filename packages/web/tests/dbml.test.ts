@@ -118,6 +118,38 @@ describe('dbmlToDot', () => {
     expect(shown.filter((t) => ['first', 'id', 'last'].includes(t))).toEqual(['first', 'id', 'last']);
   });
 
+  it('shows an enum column typed with its schema', async () => {
+    // The enum's own node is also called core.state, so the type is read from the row.
+    const { dot } = await draw('Enum core.state {\n  a\n}\nTable t {\n  s core.state\n}');
+    expect(dot).toMatch(/>s<\/TD>\s*<TD[^>]*>core\.state<\/TD>/);
+  });
+
+  it('draws a column the table and a partial both name once, as the table has it', async () => {
+    const { svg } = await draw(
+      'TablePartial base {\n  id bigint\n  at int\n}\nTable t {\n  id uuid\n  ~base\n}',
+    );
+    const shown = texts(svg);
+    expect(shown.filter((t) => t === 'id')).toHaveLength(1);
+    expect(shown).toContain('uuid');
+    expect(shown).not.toContain('bigint');
+  });
+
+  it('attaches an edge to the rows the relationship names', async () => {
+    // `x` is not the first column on either side, so an edge that lands on the first row
+    // or on the node as a whole is told apart from one that lands on the right row.
+    const { dot } = await draw(
+      'Table a {\n  id int\n  x int\n}\nTable b {\n  id int\n  y int\n  a_x int [ref: > a.x]\n}',
+    );
+    const edge = /(\w+):(\w+)\s*->\s*(\w+):(\w+)/.exec(dot);
+    expect(edge).not.toBeNull();
+    const [, fromNode, fromPort, toNode, toPort] = edge ?? [];
+    const cellAt = (node: string | undefined, port: string | undefined) => {
+      const label = new RegExp(`^\\s*${node} \\[[\\s\\S]*?>\\];`, 'm').exec(dot)?.[0] ?? '';
+      return new RegExp(`PORT="${port}">([^<]*)<`).exec(label)?.[1];
+    };
+    expect([cellAt(fromNode, fromPort), cellAt(toNode, toPort)].toSorted()).toEqual(['a_x', 'x']);
+  });
+
   it('draws an enum as a node of its own, with its values', async () => {
     const { nodes, svg } = await draw('Enum state {\n  draft\n  shipped\n}\nTable t {\n  s state\n}');
     expect(nodes).toBe(2);

@@ -246,7 +246,9 @@ A `.dbml` file is opened as the diagram it describes, drawn where it lives rathe
 
 It is one figure over the whole file, so it takes one comment — the whole schema, not the line that declares a particular table. That is the honest limit of the first version of this; #82 is what makes it a line.
 
-It does not go through markdown. That is the point rather than an omission: markdown rewrites what it finds, so a note reading `__pending__` would arrive on screen as **pending**, and what you were reviewing would no longer be what is on disk. A schema that fails to parse shows the parser's message and keeps its source, because a schema is at its most worth reviewing when it does not compile.
+It does not go through markdown. That is the point rather than an omission: markdown rewrites what it finds, so a note reading `__pending__` would arrive on screen as **pending**, and what you were reviewing would no longer be what is on disk. A schema that fails to parse shows the parser's message, with its line and column, and keeps its source.
+
+It is read by `@dbml/parse`, the parser of the DBML project itself, so what dbdiagram.io accepts is what akapen draws: tables with their schema, columns and types, partials, enums, and every relationship (inline, standalone, named, composite) as an edge between the rows it joins. Notes, indexes, checks, records and table groups are read but not drawn. No colour is drawn either, `headercolor` included, so the figure follows the page's light or dark theme.
 
 ### Pushing comments into a Claude Code session
 
@@ -497,7 +499,7 @@ There is one output per entry, since `bun build --compile` embeds them by name.
 | `packages/web/dist/app.js` | 38KB |
 | `packages/web/dist/mermaid.js` | 3.4MB, **fetched only when the document has a diagram** |
 | `packages/web/dist/graphviz.js` | 0.8MB, likewise |
-| `packages/web/dist/dbml.js` | 97KB, fetched only when a dbml document is open |
+| `packages/web/dist/dbml.js` | 0.5MB, fetched only when a dbml document is open |
 
 Bundling mermaid into `app.js` makes that 3.3MB, parsed on every load even with no diagram. `--splitting` emits a hundred-odd hash-named chunks, which does not fit embedding by name. Separate entries satisfy both.
 
@@ -514,7 +516,7 @@ The second row is a difference worth knowing before you rely on it. GitHub rende
 
 That is accepted rather than overlooked. DOT is what tooling already emits (`go mod graph`, `cargo tree`, profilers, ORM schema dumps), and mermaid's layout gives up on a graph of forty nodes long before graphviz does — neither of which GitHub's list changes. But a document written to be read in both places should stay on `mermaid`.
 
-`dbml.js` is a parser, not an engine: it turns DBML into DOT and hands it to the graphviz above. It is 97KB rather than 1.37MB because the DBML renderer requires `@viz-js/viz` at module scope — reaching it only for SVG, which this entry never asks for — and `packages/web/build.ts` resolves that import to a stub so a second copy of graphviz stays out. A test holds the size, since nothing about the product would look any different with the engine in there twice.
+`dbml.js` is a parser, not an engine: it turns DBML into DOT and hands it to the graphviz above. It carries `@dbml/parse` alone; the same project's `@dbml/core` adds SQL importers and an antlr4 runtime and bundles to 15.7MB. A test holds the size, since nothing about the product would look any different with that in there.
 
 Neither engine is bundled into `app.js`: a document with no figure in it fetches neither, and nothing is fetched from the network — the wasm is inlined into `graphviz.js` rather than loaded at run time, which is what keeps a private document private.
 
