@@ -1122,19 +1122,23 @@ async function loadEntry<T>(url: string): Promise<T> {
  * figure is at its most worth reviewing when it does not compile.
  */
 async function drawFigures(selector: string, toDot?: (source: string) => Promise<string>): Promise<void> {
-  const pending = docEl.querySelectorAll<HTMLPreElement>(`${selector}:not(.figure-claimed)`);
+  const pending = Array.from(docEl.querySelectorAll<HTMLPreElement>(selector));
   if (!pending.length) return;
-  // Claimed before the first await. This runs again on every render, and laying out a
-  // graph takes long enough for a second pass to start while the first is still waiting
-  // — both would then draw the same figure, and the loser would be holding a node that
-  // is no longer in the document, where replaceWith does nothing and says nothing.
-  for (const pre of pending) pre.classList.add('figure-claimed');
-  renderDot ??= await loadEntry<(source: string) => Promise<string>>('/graphviz.js');
   for (const pre of pending) {
     try {
       const source = pre.textContent ?? '';
-      const svg = sanitizeSvg(await renderDot(toDot ? await toDot(source) : source));
+      // Keyed by what is drawn as well as its text: the same text is not the same figure
+      // as a dot fence and as a schema.
+      const key = `${selector}\n${source}`;
+      const markup = drawn.get(key) ?? (await layOut(toDot ? await toDot(source) : source));
+      // Every render replaces the document, so a pass still waiting when the next one
+      // starts holds nodes that are no longer on the page.
+      if (!pre.isConnected) return;
+      const svg = sanitizeSvg(markup);
       if (!svg) throw new Error('graphviz returned something that is not an SVG');
+      remember(key, markup);
+      // What the stylesheet and the enlarged copy key on, since the copy leaves the block.
+      svg.classList.add('graphviz-figure');
       pre.replaceWith(svg);
     } catch (err) {
       const message = document.createElement('p');
@@ -1146,17 +1150,38 @@ async function drawFigures(selector: string, toDot?: (source: string) => Promise
   layoutRail(); // drawing changes the document height, so always realign
 }
 
+/**
+ * Layouts already made, by source. Each round and each reply renders the document again,
+ * and graphviz lays out on the main thread: a graph of 150 nodes takes about two seconds,
+ * which would otherwise be spent again on every one of them.
+ */
+const drawn = new Map<string, string>();
+
+function remember(key: string, markup: string) {
+  drawn.delete(key);
+  drawn.set(key, markup);
+  // Oldest first in a Map's order; a reviewer reading many rounds of a changing graph
+  // keeps the recent layouts and not every one of them.
+  if (drawn.size > 16) drawn.delete(drawn.keys().next().value as string);
+}
+
+/** Loads the engine inside the caller's try, so an engine that does not load is a message on the figure. */
+async function layOut(source: string): Promise<string> {
+  renderDot ??= await loadEntry<(source: string) => Promise<string>>('/graphviz.js');
+  return renderDot(source);
+}
+
 /** Both notations graphviz lays out: dot fences, and a DBML document opened on its own. */
 async function renderGraphviz(): Promise<void> {
   await drawFigures('pre.graphviz');
   // The query is what keeps a document with no DBML in it from fetching the parser.
-  // Loading before the call, rather than inside it, is a separate point: `drawFigures`
-  // claims what it is given before its first await, so a parser that fails to load there
-  // would leave every figure claimed and undrawn with nothing said about why.
-  if (docEl.querySelector('pre.dbml:not(.figure-claimed)')) {
-    dbmlToDot ??= await loadEntry<(source: string) => Promise<string>>('/dbml.js');
-    await drawFigures('pre.dbml', dbmlToDot);
-  }
+  if (docEl.querySelector('pre.dbml')) await drawFigures('pre.dbml', dbmlDot);
+}
+
+/** The DBML parser, loaded on first use inside the caller's try, as the engine is. */
+async function dbmlDot(source: string): Promise<string> {
+  dbmlToDot ??= await loadEntry<(source: string) => Promise<string>>('/dbml.js');
+  return dbmlToDot(source);
 }
 
 async function renderMermaid() {
@@ -1189,7 +1214,7 @@ const zoomEl = must<HTMLDialogElement>('zoom');
 // it smaller than its own size, or taller than the window so it cannot be seen whole.
 
 /** What can be enlarged: a zoomable image not inside a link, and a diagram's own svg (not an icon svg some diagram types nest inside it). */
-const FIGURE = '.body img.zoomable:not(a img), pre.mermaid > svg';
+const FIGURE = '.body img.zoomable:not(a img), pre.mermaid > svg, svg.graphviz-figure';
 
 /**
  * Whether opening an image shows more of it. An image with no size of its own (0, which

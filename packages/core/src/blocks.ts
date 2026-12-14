@@ -333,7 +333,7 @@ function walkFence(token: Token, ctx: Ctx): void {
       flags: ['code-last'],
     });
   }
-  // A mermaid block, returned above, is not marked as a block: it keeps a margin of its own.
+  // A figure block (mermaid or dot), returned above, is not marked as a block: it keeps a margin of its own.
   endAt(ctx, token, true);
 }
 
