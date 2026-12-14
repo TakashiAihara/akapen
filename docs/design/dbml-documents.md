@@ -32,7 +32,7 @@ flowchart LR
 
 - a node per table, holding its name (with its schema when not the default) and a row per column with its type. Partial columns are spliced in where the table injects them, because the parser lists them beside the table, not in it
 - a node per enum, with a row per value
-- an edge per relationship, wherever it is declared (inline, standalone, named, composite), from the row of one endpoint's first column to the other's, pointing from the many side to the one side however it is written, with each end labelled `1` or `*`
+- an edge per relationship, wherever it is declared (inline, standalone, named, composite), from the row of one endpoint's first column to the other's, labelled at each end with its cardinality (`1`, `*`, `0..1`, `0..*`). When exactly one end is many, the edge points from the many side to the other however the relationship is written (inline or standalone, `>` or `<`); a one-to-one or many-to-many relationship has no arrowhead
 - ids and ports generated, never taken from the DBML text, so text only reaches label content, where it is escaped
 - no colour at all, `headercolor` included. The page recolours graphviz's default black and white for its theme, and an explicit colour would survive that
 - notes, indexes, checks, records and table groups are read and not drawn

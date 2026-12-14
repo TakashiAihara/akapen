@@ -68,6 +68,9 @@ const portOf = (columns: readonly Column[], field: string | undefined): string =
   return index === -1 ? '' : `:c${index}`;
 };
 
+/** Whether a relationship end is a many side: the parser gives `*` or `0..*` for one. */
+const many = (relation: string): boolean => relation.endsWith('*');
+
 /** Names can hold dots when quoted, so a table is keyed by the (schema, name) pair. */
 const tableKey = (schemaName: string | null, name: string): string => JSON.stringify([schemaName, name]);
 
@@ -114,16 +117,20 @@ export default async function dbmlToDot(source: string): Promise<string> {
   }
 
   for (const ref of db.refs) {
-    // The parser lists the endpoints in the order the text names them, which is the
-    // opposite for `ref: >` inside a column and `Ref: ... >` outside. `relation` is the
-    // same either way, so a one-to-many edge always runs from the many side to the one.
+    // The parser lists a standalone `Ref` in the order it is written, and an inline
+    // `ref:` as the referenced column first, so the list order is not the direction.
+    // Each endpoint's `relation` (`1`, `*`, `0..1`, `0..*`) does not depend on the form:
+    // the edge runs from the many side to the other, and has no arrowhead when neither
+    // or both ends are many.
     const [first, second] = ref.endpoints;
-    const [from, to] = first.relation === '1' && second.relation === '*' ? [second, first] : [first, second];
+
+    const [from, to] = many(second.relation) ? [second, first] : [first, second];
     const fromNode = tableNodes.get(tableKey(from.schemaName, from.tableName));
     const toNode = tableNodes.get(tableKey(to.schemaName, to.tableName));
     if (fromNode === undefined || toNode === undefined) continue;
+    const arrow = many(from.relation) === many(to.relation) ? ', dir=none' : '';
     lines.push(
-      `  ${fromNode.id}${portOf(fromNode.columns, from.fieldNames[0])} -> ${toNode.id}${portOf(toNode.columns, to.fieldNames[0])} [taillabel="${from.relation}", headlabel="${to.relation}"];`,
+      `  ${fromNode.id}${portOf(fromNode.columns, from.fieldNames[0])} -> ${toNode.id}${portOf(toNode.columns, to.fieldNames[0])} [taillabel="${from.relation}", headlabel="${to.relation}"${arrow}];`,
     );
   }
 
