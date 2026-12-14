@@ -103,6 +103,7 @@ let draft: Draft | null = null;
 let active: string | null = null; // the selected bubble (a comment id, or 'draft')
 let mermaidLib: MermaidLib | null = null;
 let renderDot: ((source: string) => Promise<string>) | null = null;
+let dbmlToDot: ((source: string) => Promise<string>) | null = null;
 /**
  * The round the server is on, as last heard — from a payload or from the stream.
  *
@@ -1100,25 +1101,42 @@ function render() {
 }
 
 /**
- * Draw every graphviz figure that has not been drawn yet.
+ * A build-output entry, fetched the first time something on screen needs it.
+ *
+ * The URL is assembled at run time so the bundler leaves it alone, which is what keeps
+ * a document with no figure in it from paying for an engine it never calls.
+ */
+async function loadEntry<T>(url: string): Promise<T> {
+  return ((await import(/* @vite-ignore */ url)) as { default: T }).default;
+}
+
+/**
+ * Draw every figure of one notation that has not been drawn yet.
+ *
+ * `toDot` is the only part that differs between them: a dot fence already is DOT, and a
+ * DBML document has to be turned into it first. Everything after that — the engine, the
+ * sanitiser, and what a failure leaves on screen — is the same, and stays one path.
  *
  * A failure leaves the source on screen with the message above it. Blanking the block
- * would take away the thing a comment about a broken graph has to point at, and a graph
- * is at its most worth reviewing when it does not compile.
+ * would take away the thing a comment about a broken figure has to point at, and a
+ * figure is at its most worth reviewing when it does not compile.
  */
-async function renderGraphviz() {
-  const pending = Array.from(docEl.querySelectorAll<HTMLPreElement>('pre.graphviz'));
+async function drawFigures(selector: string, toDot?: (source: string) => Promise<string>): Promise<void> {
+  const pending = Array.from(docEl.querySelectorAll<HTMLPreElement>(selector));
   if (!pending.length) return;
   for (const pre of pending) {
     try {
       const source = pre.textContent ?? '';
-      const markup = drawn.get(source) ?? (await layOut(source));
+      // Keyed by what is drawn as well as its text: the same text is not the same figure
+      // as a dot fence and as a schema.
+      const key = `${selector}\n${source}`;
+      const markup = drawn.get(key) ?? (await layOut(toDot ? await toDot(source) : source));
       // Every render replaces the document, so a pass still waiting when the next one
       // starts holds nodes that are no longer on the page.
       if (!pre.isConnected) return;
       const svg = sanitizeSvg(markup);
       if (!svg) throw new Error('graphviz returned something that is not an SVG');
-      remember(source, markup);
+      remember(key, markup);
       // What the stylesheet and the enlarged copy key on, since the copy leaves the block.
       svg.classList.add('graphviz-figure');
       pre.replaceWith(svg);
@@ -1139,24 +1157,31 @@ async function renderGraphviz() {
  */
 const drawn = new Map<string, string>();
 
-function remember(source: string, markup: string) {
-  drawn.delete(source);
-  drawn.set(source, markup);
+function remember(key: string, markup: string) {
+  drawn.delete(key);
+  drawn.set(key, markup);
   // Oldest first in a Map's order; a reviewer reading many rounds of a changing graph
   // keeps the recent layouts and not every one of them.
   if (drawn.size > 16) drawn.delete(drawn.keys().next().value as string);
 }
 
+/** Loads the engine inside the caller's try, so an engine that does not load is a message on the figure. */
 async function layOut(source: string): Promise<string> {
-  if (!renderDot) {
-    // Same shape as mermaid below: build output, assembled at runtime so the bundler
-    // leaves it alone, never fetched by a document with no figure in it. Inside the
-    // caller's try, so an engine that does not load is a message on the figure.
-    const url = '/graphviz.js';
-    const mod = (await import(/* @vite-ignore */ url)) as { default: (source: string) => Promise<string> };
-    renderDot = mod.default;
-  }
+  renderDot ??= await loadEntry<(source: string) => Promise<string>>('/graphviz.js');
   return renderDot(source);
+}
+
+/** Both notations graphviz lays out: dot fences, and a DBML document opened on its own. */
+async function renderGraphviz(): Promise<void> {
+  await drawFigures('pre.graphviz');
+  // The query is what keeps a document with no DBML in it from fetching the parser.
+  if (docEl.querySelector('pre.dbml')) await drawFigures('pre.dbml', dbmlDot);
+}
+
+/** The DBML parser, loaded on first use inside the caller's try, as the engine is. */
+async function dbmlDot(source: string): Promise<string> {
+  dbmlToDot ??= await loadEntry<(source: string) => Promise<string>>('/dbml.js');
+  return dbmlToDot(source);
 }
 
 async function renderMermaid() {

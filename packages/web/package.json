@@ -7,14 +7,16 @@
     "./dist/app.js": "./dist/app.js",
     "./dist/mermaid.js": "./dist/mermaid.js",
     "./dist/graphviz.js": "./dist/graphviz.js",
+    "./dist/dbml.js": "./dist/dbml.js",
     "./index.html": "./index.html",
     "./style.css": "./style.css"
   },
   "scripts": {
-    "build": "bun build src/app.ts src/mermaid.ts src/graphviz.ts --target browser --outdir dist --minify --external '/mermaid.js' --external '/graphviz.js'"
+    "build": "bun build src/app.ts src/mermaid.ts src/graphviz.ts src/dbml.ts --target browser --outdir dist --minify --external '/mermaid.js' --external '/graphviz.js' --external '/dbml.js'"
   },
   "dependencies": {
     "@akapen/shared": "workspace:*",
+    "@dbml/parse": "^13.1.1",
     "@hpcc-js/wasm-graphviz": "^1.32.1",
     "mermaid": "^11.17.0",
     "valibot": "^1.4.2"

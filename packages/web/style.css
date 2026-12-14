@@ -636,10 +636,10 @@ body.rail-overlay .marker { display: inline-flex; align-items: center; justify-c
 
 .mermaid-block { border: 1px solid var(--ak-border); border-radius: 8px; padding: 12px; margin: 6px 0; text-align: center; }
 .body img.zoomable:not(a img), pre.mermaid > svg, svg.graphviz-figure { cursor: zoom-in; }
-.graphviz-block { border: 1px solid var(--ak-border); border-radius: 8px; padding: 12px; margin: 6px 0; text-align: center; overflow-x: auto; }
-.graphviz-block svg { max-width: 100%; height: auto; }
+.graphviz-block, .dbml-block { border: 1px solid var(--ak-border); border-radius: 8px; padding: 12px; margin: 6px 0; text-align: center; overflow-x: auto; }
+.graphviz-block svg, .dbml-block svg { max-width: 100%; height: auto; }
 /* The block centres the drawing; a graph that did not compile is source, read from the left */
-pre.graphviz { text-align: left; }
+pre.graphviz, pre.dbml { text-align: left; }
 .figure-error { color: var(--ak-fg-muted); font-family: var(--ak-mono, monospace); font-size: 0.85em; margin: 0 0 8px; text-align: left; white-space: pre-wrap; }
 
 /*
