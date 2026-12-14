@@ -28,7 +28,7 @@ async function show(
 test('draws a dot fence, without reaching the network for the engine', async ({ page, akapen }) => {
   const offSite: string[] = [];
   page.on('request', (r) => {
-    if (!r.url().startsWith(akapen.url)) offSite.push(r.url());
+    if (new URL(r.url()).origin !== akapen.origin) offSite.push(r.url());
   });
 
   await show(page, akapen, GRAPH);
@@ -137,37 +137,45 @@ test('puts nothing executable in the document, and the check would notice if it 
   expect(await live('#sanitizer-probe')).toEqual(['text@onclick', 'a@xlink:href=javascript:']);
 });
 
-test('repaints the default black-on-white for a dark page', async ({ page, akapen }) => {
-  // graphviz paints in absolute colours, so a figure left alone is a white sheet in the
-  // middle of a dark document. Only its defaults are remapped, by value, so a graph that
-  // names its own colour keeps it.
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await show(page, akapen, GRAPH);
-  await expect(page.locator('.graphviz-block svg')).toBeVisible();
+// The OS and the reader each choose dark on their own, and the second is the one a
+// colour-scheme media query would miss.
+for (const [how, os, chosen] of [
+  ['the OS', 'dark', null],
+  ['the reader, on a light OS', 'light', 'dark'],
+] as const) {
+  test(`repaints the default black-on-white for a page made dark by ${how}`, async ({ page, akapen }) => {
+    // graphviz paints in absolute colours, so a figure left alone is a white sheet in the
+    // middle of a dark document. Only its defaults are remapped, by value, so a graph that
+    // names its own colour keeps it.
+    await page.emulateMedia({ colorScheme: os });
+    await show(page, akapen, GRAPH);
+    if (chosen) await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), chosen);
+    await expect(page.locator('.graphviz-block svg')).toBeVisible();
 
-  const ink = 'rgb(230, 237, 243)'; // --ak-fg, dark
-  const paper = 'rgb(13, 17, 23)'; // --ak-bg, dark
+    const ink = 'oklch(0.92 0.008 250)'; // --ak-fg, dark
+    const paper = 'oklch(0.18 0.01 250)'; // --ak-bg, dark
 
-  const paint = await page.evaluate(() =>
-    (
-      [
-        // The sheet graphviz draws the graph on
-        ['sheet', '.graphviz-block svg polygon[fill="white"]'],
-        // An arrowhead: a polygon *filled* black, not merely stroked
-        ['arrowhead', '.graphviz-block svg polygon[fill="black"]'],
-        // A node label, which graphviz gives no fill attribute at all
-        ['label', '.graphviz-block svg text:not([fill])'],
-        // A value the rules do not name
-        ['outline', '.graphviz-block svg ellipse[fill="none"]'],
-      ] as const
-    ).map(([name, selector]) => {
-      const el = document.querySelector(selector);
-      return `${name}=${el ? getComputedStyle(el).fill : 'no such element'}`;
-    }),
-  );
+    const paint = await page.evaluate(() =>
+      (
+        [
+          // The sheet graphviz draws the graph on
+          ['sheet', '.graphviz-block svg polygon[fill="white"]'],
+          // An arrowhead: a polygon *filled* black, not merely stroked
+          ['arrowhead', '.graphviz-block svg polygon[fill="black"]'],
+          // A node label, which graphviz gives no fill attribute at all
+          ['label', '.graphviz-block svg text:not([fill])'],
+          // A value the rules do not name
+          ['outline', '.graphviz-block svg ellipse[fill="none"]'],
+        ] as const
+      ).map(([name, selector]) => {
+        const el = document.querySelector(selector);
+        return `${name}=${el ? getComputedStyle(el).fill : 'no such element'}`;
+      }),
+    );
 
-  // One assertion over all four, so a failure names every one that moved rather than the
-  // first. The arrowhead and the label were both black against a dark page until the
-  // rules covering them existed, and an assertion on the sheet alone said nothing.
-  expect(paint).toEqual([`sheet=${paper}`, `arrowhead=${ink}`, `label=${ink}`, 'outline=none']);
-});
+    // One assertion over all four, so a failure names every one that moved rather than the
+    // first. The arrowhead and the label were both black against a dark page until the
+    // rules covering them existed, and an assertion on the sheet alone said nothing.
+    expect(paint).toEqual([`sheet=${paper}`, `arrowhead=${ink}`, `label=${ink}`, 'outline=none']);
+  });
+}
