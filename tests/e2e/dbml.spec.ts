@@ -11,11 +11,22 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+// What real schemas write, and what the parser before @dbml/parse could not read: a
+// decimal with a scale, a table named in Japanese, a named Ref block.
 const SCHEMA = [
   'Table users {',
   '  id integer [pk]',
   '  status varchar [note: "__pending__ or shipped"]',
+  '  balance decimal(10,2)',
   '  team_id integer [ref: > teams.id]',
+  '}',
+  '',
+  'Table 注文 {',
+  '  user_id integer',
+  '}',
+  '',
+  'Ref placed_by {',
+  '  注文.user_id > users.id',
   '}',
   '',
   'Table teams {',
@@ -64,7 +75,9 @@ test('draws the schema, from a file akapen was pointed straight at', async ({ pa
   try {
     await expect(page.locator('.dbml-block svg')).toBeVisible();
     const labels = await page.locator('.dbml-block svg text').allTextContents();
-    expect(labels.map((t) => t.trim())).toEqual(expect.arrayContaining(['users', 'teams']));
+    expect(labels.map((t) => t.trim())).toEqual(
+      expect.arrayContaining(['users', 'teams', '注文', 'decimal(10,2)']),
+    );
 
     // One figure over the whole file, so there is one thing to comment on (#82 is what
     // makes it a line).
