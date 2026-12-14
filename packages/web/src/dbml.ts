@@ -114,12 +114,16 @@ export default async function dbmlToDot(source: string): Promise<string> {
   }
 
   for (const ref of db.refs) {
-    const [from, to] = ref.endpoints;
+    // The parser lists the endpoints in the order the text names them, which is the
+    // opposite for `ref: >` inside a column and `Ref: ... >` outside. `relation` is the
+    // same either way, so a one-to-many edge always runs from the many side to the one.
+    const [first, second] = ref.endpoints;
+    const [from, to] = first.relation === '1' && second.relation === '*' ? [second, first] : [first, second];
     const fromNode = tableNodes.get(tableKey(from.schemaName, from.tableName));
     const toNode = tableNodes.get(tableKey(to.schemaName, to.tableName));
     if (fromNode === undefined || toNode === undefined) continue;
     lines.push(
-      `  ${fromNode.id}${portOf(fromNode.columns, from.fieldNames[0])} -> ${toNode.id}${portOf(toNode.columns, to.fieldNames[0])};`,
+      `  ${fromNode.id}${portOf(fromNode.columns, from.fieldNames[0])} -> ${toNode.id}${portOf(toNode.columns, to.fieldNames[0])} [taillabel="${from.relation}", headlabel="${to.relation}"];`,
     );
   }
 

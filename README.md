@@ -248,7 +248,7 @@ It is one figure over the whole file, so it takes one comment — the whole sche
 
 It does not go through markdown. That is the point rather than an omission: markdown rewrites what it finds, so a note reading `__pending__` would arrive on screen as **pending**, and what you were reviewing would no longer be what is on disk. A schema that fails to parse shows the parser's message, with its line and column, and keeps its source.
 
-It is read by `@dbml/parse`, the parser of the DBML project itself, so what dbdiagram.io accepts is what akapen draws: tables with their schema, columns and types, partials, enums, and every relationship (inline, standalone, named, composite) as an edge between the rows it joins. Notes, indexes, checks, records and table groups are read but not drawn. No colour is drawn either, `headercolor` included, so the figure follows the page's light or dark theme.
+It is read by `@dbml/parse`, the parser of the DBML project itself, so what dbdiagram.io accepts is what akapen draws: tables with their schema, columns and types, partials, enums, and every relationship (inline, standalone, named, composite) as an edge between the rows it joins, pointing from the many side to the one side and labelled `1` or `*` at each end. Notes, indexes, checks, records and table groups are read but not drawn. No colour is drawn either, `headercolor` included, so the figure follows the page's light or dark theme.
 
 ### Pushing comments into a Claude Code session
 

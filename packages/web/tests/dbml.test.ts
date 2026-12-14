@@ -147,7 +147,31 @@ describe('dbmlToDot', () => {
       const label = new RegExp(`^\\s*${node} \\[[\\s\\S]*?>\\];`, 'm').exec(dot)?.[0] ?? '';
       return new RegExp(`PORT="${port}">([^<]*)<`).exec(label)?.[1];
     };
-    expect([cellAt(fromNode, fromPort), cellAt(toNode, toPort)].toSorted()).toEqual(['a_x', 'x']);
+    expect([cellAt(fromNode, fromPort), cellAt(toNode, toPort)]).toEqual(['a_x', 'x']);
+  });
+
+  // `one` is declared first so that the order the text names the tables in is not the
+  // direction: the parser lists the endpoints in that order, reversed between the forms.
+  const TWO = 'Table one {\n  id int\n}\nTable many {\n  one_id int\n}\n';
+  it.each([
+    ['inline >', 'Table one {\n  id int\n}\nTable many {\n  one_id int [ref: > one.id]\n}'],
+    ['inline <', 'Table one {\n  id int [ref: < many.one_id]\n}\nTable many {\n  one_id int\n}'],
+    ['standalone >', `${TWO}Ref: many.one_id > one.id`],
+    ['standalone <', `${TWO}Ref: one.id < many.one_id`],
+    ['named', `${TWO}Ref r {\n  many.one_id > one.id\n}`],
+  ])('draws a one-to-many relationship written %s from the many side to the one', async (_, source) => {
+    const { dot } = await draw(source);
+    expect(dot).toMatch(/^\s*t1:c0 -> t0:c0 \[taillabel="\*", headlabel="1"\];$/m);
+  });
+
+  it.each([
+    ['-', '1', '1'],
+    ['<>', '*', '*'],
+  ])('labels both ends of a %s relationship with its cardinality', async (op, tail, head) => {
+    expect(tail).toBe(head);
+    const { dot, svg } = await draw(`${TWO}Ref: many.one_id ${op} one.id`);
+    expect(dot).toContain(`t1:c0 -> t0:c0 [taillabel="${tail}", headlabel="${head}"];`);
+    expect(texts(svg).filter((text) => text === tail)).toHaveLength(2);
   });
 
   it('draws an enum as a node of its own, with its values', async () => {
