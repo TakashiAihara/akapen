@@ -635,9 +635,11 @@ body.rail-overlay .marker { display: inline-flex; align-items: center; justify-c
 .row:has(.table-separator) { display: none; }
 
 .mermaid-block { border: 1px solid var(--ak-border); border-radius: 8px; padding: 12px; margin: 6px 0; text-align: center; }
-.body img.zoomable:not(a img), pre.mermaid > svg { cursor: zoom-in; }
+.body img.zoomable:not(a img), pre.mermaid > svg, svg.graphviz-figure { cursor: zoom-in; }
 .graphviz-block { border: 1px solid var(--ak-border); border-radius: 8px; padding: 12px; margin: 6px 0; text-align: center; overflow-x: auto; }
 .graphviz-block svg { max-width: 100%; height: auto; }
+/* The block centres the drawing; a graph that did not compile is source, read from the left */
+pre.graphviz { text-align: left; }
 .figure-error { color: var(--ak-fg-muted); font-family: var(--ak-mono, monospace); font-size: 0.85em; margin: 0 0 8px; text-align: left; white-space: pre-wrap; }
 
 /*
@@ -645,24 +647,29 @@ body.rail-overlay .marker { display: inline-flex; align-items: center; justify-c
  * Its defaults are remapped by value onto the page's own paper and ink, so a graph that
  * names a colour of its own keeps it. Not inside a colour-scheme media query: the theme
  * is the reader's choice as well as the OS's, and the variables already follow both.
+ * Keyed on the svg's own class rather than the block, because the enlarged copy is the
+ * same drawing outside it.
  *
- * Four rules because the defaults arrive four ways, and the shapes matter:
- *   - the sheet is a polygon filled white, and only the sheet, so the fill is not
- *     remapped on anything else that happens to be white
- *   - outlines are stroked black
- *   - an arrowhead is a polygon *filled* black, which is why matching the stroke alone
- *     left every arrow a dark triangle with a pale outline
- *   - default text carries no fill at all, so `text[fill="black"]` matched nothing and
- *     labels stayed black. `:not([fill])` is the one that reaches them, and it leaves a
- *     label that named its own colour alone.
+ * Each rule is narrow, because what it would otherwise reach is drawn on purpose:
+ *   - the sheet is the white polygon directly under the graph. A node filled white is
+ *     a white node, and stays one
+ *   - outlines are stroked black, wherever they are
+ *   - an arrowhead is a shape *filled* black inside an edge. A node filled black keeps
+ *     its fill, and the white label its author gave it stays readable
+ *   - default text carries no fill attribute at all. It follows the page on the sheet,
+ *     on an edge, and in a node or cluster where nothing is filled; inside a filled one
+ *     it keeps graphviz's black, since the fill behind it did not change. A label given
+ *     a colour of its own carries that fill, so its node counts as filled and keeps it
  *
  * A graph that explicitly paints itself black on white is remapped along with the
  * defaults, because at this level it is not distinguishable from them.
  */
-.graphviz-block svg polygon[fill="white"], .graphviz-block svg polygon[fill="#ffffff"] { fill: var(--ak-bg); }
-.graphviz-block svg [stroke="black"], .graphviz-block svg [stroke="#000000"] { stroke: var(--ak-fg); }
-.graphviz-block svg [fill="black"], .graphviz-block svg [fill="#000000"] { fill: var(--ak-fg); }
-.graphviz-block svg text:not([fill]) { fill: var(--ak-fg); }
+svg.graphviz-figure > g.graph > polygon:is([fill="white"], [fill="#ffffff"]) { fill: var(--ak-bg); }
+svg.graphviz-figure :is([stroke="black"], [stroke="#000000"]) { stroke: var(--ak-fg); }
+svg.graphviz-figure g.edge :is([fill="black"], [fill="#000000"]) { fill: var(--ak-fg); }
+svg.graphviz-figure > g.graph > text:not([fill]),
+svg.graphviz-figure g.edge text:not([fill]),
+svg.graphviz-figure :is(g.node, g.cluster):not(:has([fill]:not([fill="none"]))) text { fill: var(--ak-fg); }
 
 /* The whole window less a 16px margin each side, so the page behind still shows it is an overlay */
 .zoom { container-type: size; width: calc(100vw - 32px); height: calc(100vh - 32px); max-width: none; max-height: none; padding: 16px; overflow: auto; border: 1px solid var(--ak-border); border-radius: 8px; background: var(--ak-bg); cursor: zoom-out; }

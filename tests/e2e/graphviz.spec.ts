@@ -8,6 +8,8 @@
  * generated markup matches entity-escaped text and reports the opposite of the truth,
  * which is a mistake that was actually made while designing this.
  */
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from './fixtures.ts';
 
 const GRAPH = ['```dot', 'digraph { rankdir=LR; a -> b; b -> c }', '```'].join('\n');
@@ -27,20 +29,27 @@ async function show(
 
 test('draws a dot fence, without reaching the network for the engine', async ({ page, akapen }) => {
   const offSite: string[] = [];
+  const engine: string[] = [];
   page.on('request', (r) => {
     if (new URL(r.url()).origin !== akapen.origin) offSite.push(r.url());
+    if (new URL(r.url()).pathname === '/graphviz.js') engine.push(r.url());
   });
 
   await show(page, akapen, GRAPH);
 
   const svg = page.locator('.graphviz-block svg');
   await expect(svg).toBeVisible();
-  // The nodes are in the picture, so this is the drawing rather than an empty frame
-  await expect(svg).toContainText('a');
-  await expect(svg).toContainText('c');
+  // The nodes are in the picture, so this is the drawing rather than an empty frame. Read
+  // from <text>: the svg's own text includes the <title> of every edge (`a->b`), which
+  // would still name the nodes with every label gone.
+  const labels = await page.locator('.graphviz-block svg text').allTextContents();
+  expect(labels.toSorted()).toEqual(['a', 'b', 'c']);
 
   // Everything the page loaded came from akapen. The engine's own source calls fetch for
-  // its wasm; bundling inlines it, and that is what this holds in place.
+  // its wasm; bundling inlines it, and that is what this holds in place. The engine
+  // request is the positive control: an empty list is only worth something when the
+  // page did load something.
+  expect(engine).toHaveLength(1);
   expect(offSite).toEqual([]);
 });
 
@@ -139,43 +148,194 @@ test('puts nothing executable in the document, and the check would notice if it 
 
 // The OS and the reader each choose dark on their own, and the second is the one a
 // colour-scheme media query would miss.
+/** Every way a colour reaches a graphviz drawing: defaults, filled nodes, labels on each part. */
+const PAINTED = [
+  '```dot',
+  'digraph { label="G"; a -> b [label="e"]; a -> f;',
+  '  f [style=filled fillcolor=lightblue]; w [shape=box style=filled fillcolor=white];',
+  '  k [style=filled fillcolor=black fontcolor=white]; r [fontcolor=red];',
+  '  subgraph cluster_x { label="C"; c } }',
+  '```',
+].join('\n');
+
+/** Computed paint of the parts the dark rules are about, read off `root`. */
+function paintOf(page: import('@playwright/test').Page, root: string) {
+  return page.evaluate((sel) => {
+    const svg = document.querySelector(sel);
+    if (!svg) return { missing: sel };
+    const node = (name: string) =>
+      [...svg.querySelectorAll('g.node')].find((g) => g.querySelector('title')?.textContent === name);
+    // Inside the callback because it runs in the page, where nothing outside it exists.
+    // oxlint-disable-next-line unicorn/consistent-function-scoping
+    const read = (el: Element | null | undefined, prop: 'fill' | 'stroke') =>
+      el ? getComputedStyle(el)[prop] : 'no such element';
+    const fill = (el: Element | null | undefined) => read(el, 'fill');
+    const stroke = (el: Element | null | undefined) => read(el, 'stroke');
+    return {
+      sheet: fill(svg.querySelector(':scope > g.graph > polygon')),
+      graphLabel: fill(svg.querySelector(':scope > g.graph > text')),
+      edgeLine: stroke(svg.querySelector('g.edge path')),
+      arrowhead: fill(svg.querySelector('g.edge polygon')),
+      edgeLabel: fill(svg.querySelector('g.edge text')),
+      clusterLabel: fill(svg.querySelector('g.cluster text')),
+      plainOutline: stroke(node('a')?.querySelector('ellipse')),
+      plainLabel: fill(node('a')?.querySelector('text')),
+      pastelFill: fill(node('f')?.querySelector('ellipse')),
+      pastelLabel: fill(node('f')?.querySelector('text')),
+      whiteFill: fill(node('w')?.querySelector('polygon')),
+      whiteLabel: fill(node('w')?.querySelector('text')),
+      blackFill: fill(node('k')?.querySelector('ellipse')),
+      blackLabel: fill(node('k')?.querySelector('text')),
+      namedLabel: fill(node('r')?.querySelector('text')),
+    };
+  }, root);
+}
+
+const INK = 'oklch(0.92 0.008 250)'; // --ak-fg, dark
+const PAPER = 'oklch(0.18 0.01 250)'; // --ak-bg, dark
+const BLACK = 'rgb(0, 0, 0)';
+const WHITE = 'rgb(255, 255, 255)';
+
+/**
+ * Graphviz's defaults follow the page; what the author painted stays. A filled node keeps
+ * its fill, so its label keeps graphviz's black: turned to the page's ink, it would be
+ * pale on pale.
+ */
+const DARK = {
+  sheet: PAPER,
+  graphLabel: INK,
+  edgeLine: INK,
+  arrowhead: INK,
+  edgeLabel: INK,
+  clusterLabel: INK,
+  plainOutline: INK,
+  plainLabel: INK,
+  pastelFill: 'rgb(173, 216, 230)',
+  pastelLabel: BLACK,
+  whiteFill: WHITE,
+  whiteLabel: BLACK,
+  blackFill: BLACK,
+  blackLabel: WHITE,
+  namedLabel: 'rgb(255, 0, 0)',
+};
+
+// The OS and the reader each choose dark on their own, and the second is the one a
+// colour-scheme media query would miss.
 for (const [how, os, chosen] of [
   ['the OS', 'dark', null],
   ['the reader, on a light OS', 'light', 'dark'],
 ] as const) {
-  test(`repaints the default black-on-white for a page made dark by ${how}`, async ({ page, akapen }) => {
-    // graphviz paints in absolute colours, so a figure left alone is a white sheet in the
-    // middle of a dark document. Only its defaults are remapped, by value, so a graph that
-    // names its own colour keeps it.
+  test(`repaints graphviz's defaults, and only those, on a page made dark by ${how}`, async ({
+    page,
+    akapen,
+  }) => {
     await page.emulateMedia({ colorScheme: os });
-    await show(page, akapen, GRAPH);
+    await show(page, akapen, PAINTED);
     if (chosen) await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), chosen);
     await expect(page.locator('.graphviz-block svg')).toBeVisible();
 
-    const ink = 'oklch(0.92 0.008 250)'; // --ak-fg, dark
-    const paper = 'oklch(0.18 0.01 250)'; // --ak-bg, dark
-
-    const paint = await page.evaluate(() =>
-      (
-        [
-          // The sheet graphviz draws the graph on
-          ['sheet', '.graphviz-block svg polygon[fill="white"]'],
-          // An arrowhead: a polygon *filled* black, not merely stroked
-          ['arrowhead', '.graphviz-block svg polygon[fill="black"]'],
-          // A node label, which graphviz gives no fill attribute at all
-          ['label', '.graphviz-block svg text:not([fill])'],
-          // A value the rules do not name
-          ['outline', '.graphviz-block svg ellipse[fill="none"]'],
-        ] as const
-      ).map(([name, selector]) => {
-        const el = document.querySelector(selector);
-        return `${name}=${el ? getComputedStyle(el).fill : 'no such element'}`;
-      }),
-    );
-
-    // One assertion over all four, so a failure names every one that moved rather than the
-    // first. The arrowhead and the label were both black against a dark page until the
-    // rules covering them existed, and an assertion on the sheet alone said nothing.
-    expect(paint).toEqual([`sheet=${paper}`, `arrowhead=${ink}`, `label=${ink}`, 'outline=none']);
+    // One comparison over every part, so a failure names each one that moved.
+    expect(await paintOf(page, '.graphviz-block svg')).toEqual(DARK);
   });
 }
+
+test('keeps a colour the author named on the graph label and an edge label', async ({ page, akapen }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await show(
+    page,
+    akapen,
+    ['```dot', 'digraph { label="G" fontcolor=red; a -> b [label="e" fontcolor=blue] }', '```'].join('\n'),
+  );
+  await expect(page.locator('.graphviz-block svg')).toBeVisible();
+  const paint = await paintOf(page, '.graphviz-block svg');
+  expect([paint.graphLabel, paint.edgeLabel]).toEqual(['rgb(255, 0, 0)', 'rgb(0, 0, 255)']);
+});
+
+test('enlarges a graphviz figure, painted the same as on the sheet', async ({ page, akapen }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await show(page, akapen, PAINTED);
+  await page.locator('.graphviz-block svg').click();
+  await expect(page.locator('#zoom svg')).toBeVisible();
+  // The copy is outside the block, which is why the rules key on the svg's own class.
+  expect(await paintOf(page, '#zoom svg')).toEqual(DARK);
+});
+
+test('says why on the figure when the engine does not load', async ({ page, akapen }) => {
+  await page.route('**/graphviz.js', (route) => route.fulfill({ status: 500, body: 'no' }));
+  await show(page, akapen, GRAPH);
+  await expect(page.locator('.graphviz-block .figure-error')).toBeVisible();
+  await expect(page.locator('.graphviz-block pre.graphviz')).toContainText('digraph');
+});
+
+/**
+ * `sanitizeSvg` on markup graphviz would never write. Graphviz escapes what a document
+ * gives it, so driving the sanitizer through DOT alone exercises almost none of it: with
+ * the allowlists removed, the end-to-end test above still passes. This puts the module
+ * itself in a real browser and hands it the shapes it exists to stop.
+ */
+test('strips from an svg everything that is not plain graphviz drawing', async ({ page, akapen }) => {
+  // Bundled the way the page gets it, by the bun every run of this suite already has.
+  const svgModule = fileURLToPath(new URL('../../packages/web/src/svg.ts', import.meta.url));
+  const js = execFileSync('bun', ['build', svgModule, '--target', 'browser'], { encoding: 'utf8' });
+  const exported = /export\s*\{\s*sanitizeSvg\s*\};?\s*$/;
+  expect(js).toMatch(exported);
+  await page.goto(akapen.url);
+  await page.addScriptTag({
+    content: `${js.replace(exported, '')}\nwindow.sanitizeSvg = sanitizeSvg;`,
+  });
+
+  const run = (markup: string) =>
+    page.evaluate((m) => {
+      const sanitize = (window as unknown as { sanitizeSvg: (s: string) => SVGSVGElement | null })
+        .sanitizeSvg;
+      const root = sanitize(m);
+      if (!root) return null;
+      return [root, ...root.querySelectorAll('*')].map(
+        (el) =>
+          `${el.namespaceURI === 'http://www.w3.org/2000/svg' ? '' : 'foreign:'}${el.localName}` +
+          [...el.attributes]
+            .map((a) => ` ${a.name}=${a.value}`)
+            .toSorted()
+            .join(''),
+      );
+    }, markup);
+
+  const NS = 'xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"';
+  const out = await run(
+    `<svg ${NS}>` +
+      '<script>alert(1)</script>' +
+      '<style>*{background:url(https://x.test/a)}</style>' +
+      '<foreignObject><iframe xmlns="http://www.w3.org/1999/xhtml" src="https://x.test"/></foreignObject>' +
+      '<image href="https://x.test/i.png"/>' +
+      '<g xmlns="http://www.w3.org/1999/xhtml"><b>xhtml</b></g>' +
+      '<text onclick="alert(1)" style="fill:red">t</text>' +
+      '<a xlink:href="&#9;JaVaScRiPt:alert(1)">j</a>' +
+      '<a href="https://x.test/ok">h</a>' +
+      '<a href="http://x.test/ok">p</a>' +
+      '<a href="mailto:x@x.test">m</a>' +
+      '<a href="guide.html">r</a>' +
+      '<linearGradient id="g" href="https://x.test/g"><set attributeName="href" to="javascript:alert(1)"/></linearGradient>' +
+      '<rect fill="url(https://x.test/f)" stroke="url(#g)" width="1"/>' +
+      '<g id="doc" class="node row">n</g>' +
+      '<g class="row">r</g>' +
+      '</svg>',
+  );
+  expect(out).toEqual([
+    'svg xmlns:xlink=http://www.w3.org/1999/xlink xmlns=http://www.w3.org/2000/svg',
+    'text',
+    'a',
+    'a href=https://x.test/ok rel=noopener noreferrer target=_blank',
+    'a href=http://x.test/ok rel=noopener noreferrer target=_blank',
+    'a href=mailto:x@x.test rel=noopener noreferrer target=_blank',
+    'a href=guide.html rel=noopener noreferrer target=_blank',
+    'linearGradient',
+    'rect width=1',
+    'g class=node',
+    'g',
+  ]);
+
+  expect(await run(`<svg ${NS}><g></svg>`)).toBeNull();
+  expect(await run('<div>not svg</div>')).toBeNull();
+  // Named svg, in another namespace: XHTML, where its children are not drawing.
+  expect(await run('<svg xmlns="http://www.w3.org/1999/xhtml"><g/></svg>')).toBeNull();
+});

@@ -411,7 +411,7 @@ There is one invariant: every non-blank source line belongs to exactly one block
 
 `![](png/overview.png)` shows the image, resolved relative to the document the way any markdown renderer resolves it. Only images are served (`png` / `jpg` / `jpeg` / `gif` / `webp` / `avif` / `svg`), only from under the file root, and behind the same token as everything else. The file root is the document's directory; `--root` widens it for a vault that writes `../images/foo.png`. A closed round shows an image as it is now: rounds freeze the text, not the files beside it. The decisions are in `docs/design/document-images.md`.
 
-Clicking an image or a mermaid diagram, or pressing `z` on its line, shows it in an overlay: a diagram at its own size, scrolling when it is larger than the window, and an image fitted to the window but never enlarged. An SVG with only a `viewBox` counts as 300px wide, the size Chromium gives it. A click or Escape closes it. An image the page already shows whole, at its own size and no taller than the window, has nothing to enlarge, so it is left alone (no zoom cursor, and a click selects its line). An image inside a link follows the link instead.
+Clicking an image or a diagram (mermaid or graphviz), or pressing `z` on its line, shows it in an overlay: a diagram at its own size, scrolling when it is larger than the window, and an image fitted to the window but never enlarged. An SVG with only a `viewBox` counts as 300px wide, the size Chromium gives it. A click or Escape closes it. An image the page already shows whole, at its own size and no taller than the window, has nothing to enlarge, so it is left alone (no zoom cursor, and a click selects its line). An image inside a link follows the link instead.
 
 ### HTML written directly in the markdown
 
@@ -478,11 +478,11 @@ Both sides read the payloads through the same schemas rather than casting to a s
 
 Schemas are Valibot, not Zod. The browser imports them, so what matters is that only the validators actually reached get bundled: checking the whole contract at run time cost 2.4KB gzipped on top of a 5.8KB `app.js`.
 
-There are two outputs, since `bun build --compile` embeds them by name.
+There is one output per entry, since `bun build --compile` embeds them by name.
 
 | Output | Contents |
 |---|---|
-| `packages/web/dist/app.js` | 23KB |
+| `packages/web/dist/app.js` | 38KB |
 | `packages/web/dist/mermaid.js` | 3.4MB, **fetched only when the document has a diagram** |
 | `packages/web/dist/graphviz.js` | 0.8MB, likewise |
 

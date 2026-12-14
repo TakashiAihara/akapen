@@ -8,10 +8,15 @@
  */
 import { Graphviz } from '@hpcc-js/wasm-graphviz';
 
-let engine: Awaited<ReturnType<typeof Graphviz.load>> | null = null;
+// The promise rather than the engine, so two calls that arrive before the first load
+// finishes share one instance. A failed load is forgotten, so the next call tries again.
+let engine: ReturnType<typeof Graphviz.load> | null = null;
 
 /** Lay out a DOT source and return SVG markup. Throws with graphviz's own message. */
 export default async function renderDot(source: string): Promise<string> {
-  engine ??= await Graphviz.load();
-  return engine.dot(source);
+  engine ??= Graphviz.load().catch((err: unknown) => {
+    engine = null;
+    throw err;
+  });
+  return (await engine).dot(source);
 }
