@@ -26,37 +26,36 @@ flowchart LR
   E --> F["one block, the whole file"]
 ```
 
-### Size
+### The parser
 
-Measured as browser bundles, minified.
+`@dbml/parse`, the parser of the DBML project itself (holistics/dbml, Apache-2.0). It reads a document into a model of tables, columns, partials, enums and relationships, and puts its errors at a line and column. It does not produce DOT, so `packages/web/src/dbml.ts` builds the DOT from the model:
 
-| | Size |
-|---|---|
-| DBML parser and checker alone | **92.66 KB** |
-| The same package's full render path, graphviz included | 1.47 MB |
+- a node per table, holding its name (with its schema when not the default) and a row per column with its type. Partial columns are spliced in where the table injects them, because the parser lists them beside the table, not in it
+- a node per enum, with a row per value
+- an edge per relationship, wherever it is declared (inline, standalone, named, composite), from the row of one endpoint's first column to the other's
+- ids and ports generated, never taken from the DBML text, so text only reaches label content, where it is escaped
+- no colour at all, `headercolor` included. The page recolours graphviz's default black and white for its theme, and an explicit colour would survive that
+- notes, indexes, checks, records and table groups are read and not drawn
 
-Nearly all of the difference is the engine. That is the number behind ordering after #83: on its own DBML costs 1.40 MiB in the binary (1.47% of 95.42 MiB), and after #83 it costs about 93 KB.
+Measured on 2026-12-14 against 22 constructs the DBML documentation shows, and as browser bundles built by `bun build --minify`:
 
-### The packaging problem this creates
-
-`@egomobile/dbml-renderer` can emit DOT — `parseDMBL(input, 'dot')` returns a `digraph`, verified. But the function that builds the DOT sits in the same module that imports `@viz-js/viz` at the top level, so importing it pulls the engine in and the 93 KB figure is not reachable as the package stands.
-
-Three ways out, as they stood when this was written:
-
-1. Ask upstream to split DOT generation from rendering. Cheapest if it happens, and out of our hands if it does not.
-2. Vendor the DOT layer. It is a serialiser over the parser's output; the hard part is the parser, and the parser is what the 93 KB already is.
-3. Accept the engine twice for now and remove one later. Costs 1.4 MiB and needs somebody to come back.
-
-Taken instead: a fourth, found while building it. The renderer reaches `@viz-js/viz` only for SVG, so `packages/web/build.ts` resolves that import to a stub at bundle time and the entry that asks for DOT never carries the engine. `dbml.js` measured 97.44 KB built. `tests/repo/bundles.test.ts` holds a ceiling per bundle, so removing the stub fails a test rather than quietly doubling the engine.
-
-## Rejected renderers
-
-| | Browser bundle | Why not |
+| Parser | Constructs read | `dbml.js` |
 |---|---|---|
-| `@softwaretechnik/dbml-renderer` | 2.65 MB | The same capability at 1.8x. `@egomobile/dbml-renderer` is a maintained fork of it. |
-| `@dbml/core` with a layout of our own | 15.82 MB | The official parser alone, before any drawing exists, is ten times the chosen one. It carries an antlr4 runtime. |
-| Kroki | nothing to bundle | Renders DBML natively over HTTP, and sends the schema under review to a third party. |
-| Converting to mermaid `erDiagram` | nothing to bundle | Renders on GitHub for free, and drops the enums, notes and composite indexes that a schema review is about. |
+| `@dbml/parse` 13.1.1 | 22 of 22 | 485 KB |
+| `@dbml/core` 13.1.1 | 22 of 22 (it calls `@dbml/parse`) | 15.7 MB |
+| `@softwaretechnik/dbml-renderer` 1.0.31 | 17 of 22 | 100 KB |
+| `@egomobile/dbml-renderer` 3.0.1 | 12 of 22 | 97 KB |
+
+## Rejected parsers
+
+- `@egomobile/dbml-renderer`: the one the first build used.
+    - It does not read `decimal(10,2)`, an unquoted non-ASCII name, a named `Ref`, a schema-qualified enum, a top-level `Note`, `TablePartial`, `checks` or `records`.
+    - Its repository is archived (last push 2023-11-30).
+    - It pulled a second graphviz in through `@viz-js/viz`, which had to be stubbed out at build time.
+- `@softwaretechnik/dbml-renderer`: the project egomobile forked. It reads more, and still misses a named `Ref`, unquoted non-ASCII names, `TablePartial`, `checks` and `records`.
+- `@dbml/core`: reads everything, because it is `@dbml/parse` plus SQL importers and an antlr4 runtime. 15.7 MB for code this never calls.
+- Kroki: renders DBML natively over HTTP, and sends the schema under review to a third party.
+- Converting to mermaid `erDiagram`: renders on GitHub for free, and drops the enums, notes and composite indexes that a schema review is about.
 
 ## Putting the SVG on the page
 
@@ -64,18 +63,11 @@ The engine that produces the SVG is #83's, so this is #83's problem too. It is r
 
 markdown-it runs with `html: false`, so HTML in a document is shown rather than run. That is not a formatting choice. akapen's page holds an authenticated session and shares an origin with `/api/comments` and with `/api/doc`, which returns the file's absolute path. Script on that page can read the document, its path and its comments, and can write. An SVG is XML, not a picture: it can carry `<script>`, event handlers and `javascript:` links. Rendering one from attacker-controlled text and putting it on the page is the same hole through a different door.
 
-### What was measured
+### What keeps text from becoming markup
 
-| Injected into | Result |
-|---|---|
-| A table name, `<b onclick='alert(1)'>` | Entity-escaped in the SVG. Not a live handler. |
-| A column note, the same | Same. |
-| A table `Note`, `<font href='javascript:alert(1)'>` | Same. |
-| A table name, `<img src='javascript:alert(1)'/>` | The renderer fails. No diagram. |
+Table and column names are free text, and they reach graphviz's HTML-like labels. `dbml.ts` escapes `&`, `<` and `>` in everything it puts into a label, and puts DBML text nowhere else: node ids and ports are generated. A test draws a table named `a<b&c"d` and reads the name back from the SVG as text.
 
-Each generated SVG was put into a real browser's `innerHTML`, and every element was checked for `on*` attributes and for `javascript:` in `href` and `xlink:href`. A positive control — a payload that is live — was run through the same check and was found, so the check distinguishes.
-
-Three shapes is not a proof. graphviz interprets HTML-like labels, so another input shape can reach another place.
+Before that, against the first parser's renderer, four injected shapes were put through a real browser and checked for live handlers and `javascript:` links, with a positive control; none was live. Those are the reason the sanitizer below exists rather than the proof that it is enough.
 
 ### Sanitize from an allowlist
 
@@ -93,11 +85,7 @@ An earlier pass of this investigation searched the SVG as a string for `onclick`
 
 ## DBML that does not parse
 
-An error, and nothing more. The message is passed through — it carries a line number, which is where the reader has to go.
-
-Falling back to the source is what #82 provides. Building a fallback now, to be replaced by it, is work that exists only in between.
-
-Failing input is not exotic: the `<img src='javascript:...'/>` row above is a table name that stops the renderer.
+The parser's message, with its line and column, above the source, which stays on screen. A schema is reviewed where it is, and a broken one still has text a comment can point at. #82 is what makes the source the place to comment line by line.
 
 ## Words
 
@@ -107,7 +95,7 @@ To be added to `docs/glossary.md` with the implementation, so each entry still p
 |---|---|---|
 | document kind | what akapen reads a file as. Decided by extension; only parser selection reads it | the extension-to-kind table (#139) |
 | markdown document, dbml document | a document named by its kind. Bare "document" is whichever is open | — |
-| diagram block | the block holding a figure | `Block`, `kind` |
+| figure | a block drawn as a picture: a `mermaid` or `dot` fence, or a whole dbml document | `Block.kind` |
 
 ## Accepted limits
 
