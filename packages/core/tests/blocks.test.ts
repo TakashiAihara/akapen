@@ -428,6 +428,26 @@ describe('a document that is not markdown', () => {
     expect(built.lineCount).toBe(4);
   });
 
+  it('ends the figure on the last line of a file that ends in a newline, as markdown ends its last block', () => {
+    const built = buildDoc('/tmp/schema.dbml', `${SCHEMA}\n`);
+    expect([built.blocks[0]?.startLine, built.blocks[0]?.endLine]).toEqual([1, 4]);
+    // lineCount counts the empty tail the same way for both kinds.
+    expect(built.lineCount).toBe(buildDoc('/tmp/schema.md', `${SCHEMA}\n`).lineCount);
+    expect(built.blocks[0]?.text).toBe(SCHEMA);
+  });
+
+  it('keeps a leading blank line through the <pre> the source is shown in', () => {
+    // HTML drops one newline right after <pre>, so the html carries one of its own ahead
+    // of the file's: the file's blank first line is the second newline here.
+    const html = buildDoc('/tmp/schema.dbml', `\n${SCHEMA}`).blocks[0]?.html ?? '';
+    expect(html).toContain('<pre class="dbml">\n\nTable users {');
+  });
+
+  it('escapes the source it puts in the page', () => {
+    const html = buildDoc('/tmp/schema.dbml', 'Table "a<b&c" {\n  id int\n}').blocks[0]?.html ?? '';
+    expect(html).toContain('Table &quot;a&lt;b&amp;c&quot; {');
+  });
+
   it('does not let markdown rewrite the source on the way to the screen', () => {
     // `__pending__` in a note is the document's text, not emphasis. Read as markdown it
     // arrives as <strong>pending</strong>, and what is under review is no longer what is

@@ -127,3 +127,14 @@ test('leaves something to point at when the schema does not parse', async ({ pag
     await stop();
   }
 });
+
+test('names the line of the file, even when the file starts with a blank line', async ({ page }) => {
+  // The parser reads the shown source, so a <pre> that dropped the first newline would
+  // move every reported line up by one against the file.
+  const { stop } = await open(page, 'blank.dbml', '\nTable users {\n  id integer [pk\n}\n');
+  try {
+    await expect(page.locator('.figure-error')).toContainText(/^line 4:\d+ /);
+  } finally {
+    await stop();
+  }
+});

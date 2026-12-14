@@ -85,11 +85,11 @@ row の状態。重なって付く。
 
 | 語 | 何か | 実体 |
 |---|---|---|
-| 文書の種別 | akapen がそのファイルを何として読むか。拡張子で決まる。読むのはパーサの選択だけで、その先は文書に種別があることを知らない | `blocks.ts` の `DOCUMENT_FIGURES` |
-| dbml 文書 | `.dbml` ファイル。ファイル全体が 1 つの図になる。markdown-it は通らない。markdown は見つけたものを書き換えるので、通すとレビュー対象がディスク上のファイルと別物になる | `buildDoc` / `figureDoc` |
-| 図 | 行としてではなく絵として描かれる block。`mermaid` / `dot` フェンス、および dbml 文書全体 | `Block.kind` が `mermaid` / `dot` / `dbml` |
+| 文書の種別 | akapen がそのファイルを何として読むか。拡張子で決まる。決めるのはパーサと block の種類で、サーバ・ラウンド・保存は種別を知らない | `blocks.ts` の `DOCUMENT_FIGURES` |
+| dbml 文書 | `.dbml` ファイル。ファイル全体が 1 つの図 block になる。markdown-it は通らない。markdown は見つけたものを書き換えるので、通すとレビュー対象がディスク上のファイルと別物になる | `buildDoc` / `figureDoc` |
+| 図 block (figure block) | 行としてではなく絵として描かれる block。`mermaid` / `dot` フェンス、および dbml 文書全体。拡大できる図 (`FIGURE`) とは別 | `Block.kind` が `mermaid` / `dot` / `dbml` |
 
-図は 1 block なのでコメントは 1 つ付く。特定の辺を描いている行を指せるようにするのは #82。
+図 block はコメントが 1 つ付く。特定の辺を描いている行を指せるようにするのは #82。
 
 ## ラウンドと保存
 

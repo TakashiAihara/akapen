@@ -575,16 +575,22 @@ const DOCUMENT_FIGURES: Record<string, { kind: BlockKind; cls: string }> = Objec
  */
 function figureDoc(path: string, source: string, figure: { kind: BlockKind; cls: string }): Doc {
   const lines = source.split('\n');
+  // A file ending in a newline has no line after it, as a markdown document's last block
+  // does not: the split's empty tail is counted in lineCount, as buildDoc counts it, and
+  // not in the block.
+  const body = source.replace(/\n$/, '');
   return {
     path,
     lineCount: lines.length,
     blocks: [
       {
         startLine: 1,
-        endLine: Math.max(lines.length, 1),
+        endLine: body.split('\n').length,
         kind: figure.kind,
-        html: `<div class="${figure.cls}-block"><pre class="${figure.cls}">${esc(source.replace(/\n$/, ''))}</pre></div>`,
-        text: source,
+        // The newline after <pre> is one the HTML parser drops, so a file that starts with
+        // a blank line keeps it and the source shown matches the lines the parser reports.
+        html: `<div class="${figure.cls}-block"><pre class="${figure.cls}">\n${esc(body)}</pre></div>`,
+        text: body,
         depth: 0,
         quoted: false,
         flags: [],

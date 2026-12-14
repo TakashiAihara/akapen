@@ -86,11 +86,11 @@ Row states, which stack:
 
 | Term | What it is | Where it exists |
 |---|---|---|
-| document kind | what akapen reads a file as, decided by its extension. Only the choice of parser reads it; nothing downstream knows a document has a kind | `DOCUMENT_FIGURES` in `blocks.ts` |
-| dbml document | a `.dbml` file, opened as one figure over the whole file. It never reaches markdown-it, because markdown rewrites what it finds and the document under review would stop being the document on disk | `buildDoc`, `figureDoc` |
-| figure | a block drawn as a picture instead of shown as lines: a `mermaid` or `dot` fence, or a whole dbml document | `Block.kind` of `mermaid`, `dot` or `dbml` |
+| document kind | what akapen reads a file as, decided by its extension. It decides the parser and the block's kind; the server, the rounds and the store do not know it | `DOCUMENT_FIGURES` in `blocks.ts` |
+| dbml document | a `.dbml` file, opened as one figure block over the whole file. It never reaches markdown-it, because markdown rewrites what it finds and the document under review would stop being the document on disk | `buildDoc`, `figureDoc` |
+| figure block | a block drawn as a picture instead of shown as lines: a `mermaid` or `dot` fence, or a whole dbml document. Not the same as a figure (`FIGURE`), which is what can be enlarged | `Block.kind` of `mermaid`, `dot` or `dbml` |
 
-A figure is one block, so it takes one comment. Pointing at the line that draws a particular edge is #82.
+A figure block takes one comment. Pointing at the line that draws a particular edge is #82.
 
 ## Rounds and storage
 
