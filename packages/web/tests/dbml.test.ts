@@ -63,6 +63,18 @@ function texts(svg: string): string[] {
   );
 }
 
+// `one` is declared first, so the node order is not the direction either.
+const TWO = 'Table one {\n  id int\n}\nTable many {\n  one_id int\n}\n';
+const inline = (op: string) => `Table one {\n  id int\n}\nTable many {\n  one_id int [ref: ${op} one.id]\n}`;
+
+/** The one edge in the DOT: its two ends, each with the label at that end, and its attributes. */
+function edgeOf(dot: string) {
+  const m = /^\s*(t\d+):c0 -> (t\d+):c0 \[taillabel="([^"]*)", headlabel="([^"]*)"(.*)\];$/m.exec(dot);
+  expect(m).not.toBeNull();
+  const [, tail, head, tailLabel, headLabel, rest] = m ?? [];
+  return { tail, head, labels: { [tail ?? '']: tailLabel, [head ?? '']: headLabel }, rest };
+}
+
 describe('dbmlToDot', () => {
   it.each(Object.entries(CASES))('turns %s into DOT graphviz lays out', async (_, source) => {
     const { dot, svg } = await draw(source);
@@ -147,8 +159,57 @@ describe('dbmlToDot', () => {
       const label = new RegExp(`^\\s*${node} \\[[\\s\\S]*?>\\];`, 'm').exec(dot)?.[0] ?? '';
       return new RegExp(`PORT="${port}">([^<]*)<`).exec(label)?.[1];
     };
-    expect([cellAt(fromNode, fromPort), cellAt(toNode, toPort)].toSorted()).toEqual(['a_x', 'x']);
+    expect([cellAt(fromNode, fromPort), cellAt(toNode, toPort)]).toEqual(['a_x', 'x']);
   });
+
+  it.each([
+    ['inline >', inline('>'), '*', '1'],
+    ['inline <', 'Table one {\n  id int [ref: < many.one_id]\n}\nTable many {\n  one_id int\n}', '*', '1'],
+    ['standalone >', `${TWO}Ref: many.one_id > one.id`, '*', '1'],
+    ['standalone <', `${TWO}Ref: one.id < many.one_id`, '*', '1'],
+    ['named', `${TWO}Ref r {\n  many.one_id > one.id\n}`, '*', '1'],
+    ['inline ?>', inline('?>'), '0..*', '1'],
+    ['standalone ?>', `${TWO}Ref: many.one_id ?> one.id`, '0..*', '1'],
+    ['inline >?', inline('>?'), '*', '0..1'],
+    ['standalone <?', `${TWO}Ref: one.id <? many.one_id`, '0..*', '1'],
+    ['standalone ?>?', `${TWO}Ref: many.one_id ?>? one.id`, '0..*', '0..1'],
+  ])(
+    'draws a one-to-many relationship written %s from the many side to the one',
+    async (_, source, manyEnd, oneEnd) => {
+      const { dot } = await draw(source);
+      expect(edgeOf(dot)).toEqual({ tail: 't1', head: 't0', labels: { t1: manyEnd, t0: oneEnd }, rest: '' });
+    },
+  );
+
+  it.each([
+    ['inline', 'Table many {\n  one_id int [ref: > one.id]\n}\nTable one {\n  id int\n}'],
+    ['standalone', 'Table many {\n  one_id int\n}\nTable one {\n  id int\n}\nRef: many.one_id > one.id'],
+  ])(
+    'draws a one-to-many relationship written %s from the many side when the many table comes first',
+    async (_, source) => {
+      const { dot } = await draw(source);
+      expect(edgeOf(dot)).toMatchObject({ tail: 't0', head: 't1', labels: { t0: '*', t1: '1' } });
+    },
+  );
+
+  it.each([
+    ['inline -', inline('-'), '1', '1'],
+    ['standalone -', `${TWO}Ref: many.one_id - one.id`, '1', '1'],
+    ['inline <>', inline('<>'), '*', '*'],
+    ['standalone <>', `${TWO}Ref: one.id <> many.one_id`, '*', '*'],
+    ['inline -?', inline('-?'), '1', '0..1'],
+    ['standalone ?-', `${TWO}Ref: one.id ?- many.one_id`, '1', '0..1'],
+    ['standalone ?<>', `${TWO}Ref: many.one_id ?<> one.id`, '0..*', '*'],
+  ])(
+    'draws a %s relationship, which has no many side or two, without an arrowhead',
+    async (_, source, manyEnd, oneEnd) => {
+      const { dot, svg } = await draw(source);
+      const edge = edgeOf(dot);
+      expect(edge.rest).toBe(', dir=none');
+      expect(edge.labels).toEqual({ t1: manyEnd, t0: oneEnd });
+      expect(texts(svg).filter((text) => text === manyEnd || text === oneEnd)).toHaveLength(2);
+    },
+  );
 
   it('draws an enum as a node of its own, with its values', async () => {
     const { nodes, svg } = await draw('Enum state {\n  draft\n  shipped\n}\nTable t {\n  s state\n}');
