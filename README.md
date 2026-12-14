@@ -236,6 +236,20 @@ A registration belongs to the Claude Code session that made it (`CLAUDE_CODE_SES
 }
 ```
 
+### A schema, not a markdown document
+
+```bash
+akapen add schema.dbml
+```
+
+A `.dbml` file is opened as the diagram it describes, drawn where it lives rather than pasted into a scratch document first.
+
+It is one figure over the whole file, so it takes one comment — the whole schema, not the line that declares a particular table. That is the honest limit of the first version of this; #82 is what makes it a line.
+
+It does not go through markdown. That is the point rather than an omission: markdown rewrites what it finds, so a note reading `__pending__` would arrive on screen as **pending**, and what you were reviewing would no longer be what is on disk. A schema that fails to parse shows the parser's message, with its line and column, and keeps its source.
+
+It is read by `@dbml/parse`, the parser of the DBML project itself, so what dbdiagram.io accepts is what akapen draws: tables with their schema, columns and types, partials, enums, and every relationship (inline, standalone, named, composite) as an edge between the rows it joins. Notes, indexes, checks, records and table groups are read but not drawn. No colour is drawn either, `headercolor` included, so the figure follows the page's light or dark theme.
+
 ### Pushing comments into a Claude Code session
 
 `akapen channel` is a [channel](https://code.claude.com/docs/en/channels): an MCP server Claude Code spawns over stdio, which pushes each new comment into the session that is already running, as it is written. Without it a session has to be told to go and look, and the looking is something it has to keep re-arming.
@@ -411,7 +425,7 @@ There is one invariant: every non-blank source line belongs to exactly one block
 
 `![](png/overview.png)` shows the image, resolved relative to the document the way any markdown renderer resolves it. Only images are served (`png` / `jpg` / `jpeg` / `gif` / `webp` / `avif` / `svg`), only from under the file root, and behind the same token as everything else. The file root is the document's directory; `--root` widens it for a vault that writes `../images/foo.png`. A closed round shows an image as it is now: rounds freeze the text, not the files beside it. The decisions are in `docs/design/document-images.md`.
 
-Clicking an image or a mermaid diagram, or pressing `z` on its line, shows it in an overlay: a diagram at its own size, scrolling when it is larger than the window, and an image fitted to the window but never enlarged. An SVG with only a `viewBox` counts as 300px wide, the size Chromium gives it. A click or Escape closes it. An image the page already shows whole, at its own size and no taller than the window, has nothing to enlarge, so it is left alone (no zoom cursor, and a click selects its line). An image inside a link follows the link instead.
+Clicking an image or a diagram (mermaid or graphviz), or pressing `z` on its line, shows it in an overlay: a diagram at its own size, scrolling when it is larger than the window, and an image fitted to the window but never enlarged. An SVG with only a `viewBox` counts as 300px wide, the size Chromium gives it. A click or Escape closes it. An image the page already shows whole, at its own size and no taller than the window, has nothing to enlarge, so it is left alone (no zoom cursor, and a click selects its line). An image inside a link follows the link instead.
 
 ### HTML written directly in the markdown
 
@@ -478,14 +492,33 @@ Both sides read the payloads through the same schemas rather than casting to a s
 
 Schemas are Valibot, not Zod. The browser imports them, so what matters is that only the validators actually reached get bundled: checking the whole contract at run time cost 2.4KB gzipped on top of a 5.8KB `app.js`.
 
-There are two outputs, since `bun build --compile` embeds them by name.
+There is one output per entry, since `bun build --compile` embeds them by name.
 
 | Output | Contents |
 |---|---|
-| `packages/web/dist/app.js` | 23KB |
+| `packages/web/dist/app.js` | 38KB |
 | `packages/web/dist/mermaid.js` | 3.4MB, **fetched only when the document has a diagram** |
+| `packages/web/dist/graphviz.js` | 0.8MB, likewise |
+| `packages/web/dist/dbml.js` | 0.5MB, fetched only when a dbml document is open |
 
-Bundling mermaid into `app.js` makes that 3.3MB, parsed on every load even with no diagram. `--splitting` emits a hundred-odd hash-named chunks, which does not fit embedding by name. Two entries satisfy both.
+Bundling mermaid into `app.js` makes that 3.3MB, parsed on every load even with no diagram. `--splitting` emits a hundred-odd hash-named chunks, which does not fit embedding by name. Separate entries satisfy both.
+
+### Figures, and where akapen differs from GitHub
+
+Two fences are drawn rather than shown as code.
+
+| Fence | Engine | GitHub |
+|---|---|---|
+| ` ```mermaid ` | mermaid | draws it too |
+| ` ```dot `, ` ```graphviz ` | graphviz, compiled to wasm | **highlights it, does not draw it** |
+
+The second row is a difference worth knowing before you rely on it. GitHub renders four things from a fence — mermaid, geoJSON, topoJSON and ASCII STL — and DOT is not among them, though Linguist knows the language well enough to colour it. So a document with a `dot` fence is a figure here and a code block there.
+
+That is accepted rather than overlooked. DOT is what tooling already emits (`go mod graph`, `cargo tree`, profilers, ORM schema dumps), and mermaid's layout gives up on a graph of forty nodes long before graphviz does — neither of which GitHub's list changes. But a document written to be read in both places should stay on `mermaid`.
+
+`dbml.js` is a parser, not an engine: it turns DBML into DOT and hands it to the graphviz above. It carries `@dbml/parse` alone; the same project's `@dbml/core` adds SQL importers and an antlr4 runtime and bundles to 15.7MB. A test holds the size, since nothing about the product would look any different with that in there.
+
+Neither engine is bundled into `app.js`: a document with no figure in it fetches neither, and nothing is fetched from the network — the wasm is inlined into `graphviz.js` rather than loaded at run time, which is what keeps a private document private.
 
 ### The right rail
 

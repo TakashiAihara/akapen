@@ -30,6 +30,8 @@ export const BlockKindSchema = v.picklist([
   'table-row',
   'code',
   'mermaid',
+  'dot',
+  'dbml',
   'hr',
 ]);
 export type BlockKind = v.InferOutput<typeof BlockKindSchema>;

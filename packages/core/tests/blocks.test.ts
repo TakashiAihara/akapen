@@ -95,11 +95,31 @@ describe('fence info strings', () => {
     },
   );
 
-  it.each([['ts'], ['TypeScript'], [''], ['mermaidjs'], ['not-mermaid']])('leaves ```%s as code', (info) => {
-    // Only the whole first word counts. A fence that merely starts with the letters
-    // must not be swallowed.
-    expect(kindsOf(fence(info))).toEqual(['code']);
-  });
+  it.each([['dot'], ['DOT'], ['graphviz'], ['Graphviz'], ['dot rankdir=LR']])(
+    'renders ```%s as a graphviz figure',
+    (info) => {
+      expect(kindsOf(fence(info))).toEqual(['dot']);
+    },
+  );
+
+  it.each([['constructor'], ['toString'], ['valueOf'], ['hasOwnProperty'], ['__proto__']])(
+    'leaves ```%s as code, rather than finding it on Object.prototype',
+    (info) => {
+      // The lookup is by a name taken straight from the document. Against an object
+      // literal, `constructor` and its siblings are found on the prototype: the fence
+      // becomes a figure whose kind is undefined, which is not a kind the contract has.
+      expect(kindsOf(fence(info))).toEqual(['code']);
+    },
+  );
+
+  it.each([['ts'], ['TypeScript'], [''], ['mermaidjs'], ['not-mermaid'], ['dotenv'], ['graphviz-dot']])(
+    'leaves ```%s as code',
+    (info) => {
+      // Only the whole first word counts. A fence that merely starts with the letters
+      // must not be swallowed.
+      expect(kindsOf(fence(info))).toEqual(['code']);
+    },
+  );
 
   it('highlights a language whatever case it is written in', () => {
     // hljs.getLanguage folds case itself, so this is a guard rather than a fix.
@@ -390,4 +410,87 @@ describe('fence content marks (#243)', () => {
       [3, []],
     ]);
   });
+});
+
+describe('a document that is not markdown', () => {
+  const SCHEMA = ['Table users {', '  id integer [pk]', '  note varchar [note: "__pending__"]', '}'].join(
+    '\n',
+  );
+
+  it('opens a .dbml file as one figure over the whole file', () => {
+    const built = buildDoc('/tmp/schema.dbml', SCHEMA);
+    expect(built.blocks).toHaveLength(1);
+    expect(built.blocks[0]?.kind).toBe('dbml');
+    // Lines 1..N of the file as it is on disk. Built over a synthesised fence instead,
+    // the opening fence would take line 1 and every comment would be off by one against
+    // the file its writer is editing.
+    expect([built.blocks[0]?.startLine, built.blocks[0]?.endLine]).toEqual([1, 4]);
+    expect(built.lineCount).toBe(4);
+  });
+
+  it('ends the figure on the last line of a file that ends in a newline, as markdown ends its last block', () => {
+    const built = buildDoc('/tmp/schema.dbml', `${SCHEMA}\n`);
+    expect([built.blocks[0]?.startLine, built.blocks[0]?.endLine]).toEqual([1, 4]);
+    // lineCount counts the empty tail the same way for both kinds.
+    expect(built.lineCount).toBe(buildDoc('/tmp/schema.md', `${SCHEMA}\n`).lineCount);
+    expect(built.blocks[0]?.text).toBe(SCHEMA);
+  });
+
+  it('keeps a leading blank line through the <pre> the source is shown in', () => {
+    // HTML drops one newline right after <pre>, so the html carries one of its own ahead
+    // of the file's: the file's blank first line is the second newline here.
+    const html = buildDoc('/tmp/schema.dbml', `\n${SCHEMA}`).blocks[0]?.html ?? '';
+    expect(html).toContain('<pre class="dbml">\n\nTable users {');
+  });
+
+  it('escapes the source it puts in the page', () => {
+    const html = buildDoc('/tmp/schema.dbml', 'Table "a<b&c" {\n  id int\n}').blocks[0]?.html ?? '';
+    expect(html).toContain('Table &quot;a&lt;b&amp;c&quot; {');
+  });
+
+  it('does not let markdown rewrite the source on the way to the screen', () => {
+    // `__pending__` in a note is the document's text, not emphasis. Read as markdown it
+    // arrives as <strong>pending</strong>, and what is under review is no longer what is
+    // on disk.
+    const html = buildDoc('/tmp/schema.dbml', SCHEMA).blocks[0]?.html ?? '';
+    expect(html).not.toContain('<strong>');
+    expect(html).toContain('__pending__');
+  });
+
+  it.each([['/tmp/schema.DBML'], ['/tmp/a.b.dbml']])('recognises %s by its extension', (path) => {
+    expect(buildDoc(path, SCHEMA).blocks.map((b) => b.kind)).toEqual(['dbml']);
+  });
+
+  /**
+   * What markdown makes of the same text, which is what every path below has to produce.
+   *
+   * `every(kind !== 'dbml')` was the assertion here first, and it pinned nothing: a
+   * lookup that finds something without a `kind` produces one block whose kind is
+   * `undefined`, and `undefined !== 'dbml'` passes while the document has been replaced
+   * by a single corrupted figure. Comparing against markdown's own output is what makes
+   * these fail when the branch is wrong.
+   */
+  const asMarkdown = buildDoc('/tmp/note.md', SCHEMA).blocks.map((b) => b.kind);
+
+  it.each([['/tmp/schema.dbml.md'], ['/tmp/dbml'], ['/tmp/schema.dbmlx'], ['/tmp/schema.dbm']])(
+    'still reads %s as markdown',
+    (path) => {
+      // The extension is the whole of it. A name that merely contains the letters is a
+      // markdown file, and reading it as a schema would show one unaddressable figure
+      // where a document belongs.
+      expect(buildDoc(path, SCHEMA).blocks.map((b) => b.kind)).toEqual(asMarkdown);
+    },
+  );
+
+  it.each([['/tmp/constructor'], ['/tmp/x.constructor'], ['/tmp/x.__proto__'], ['/tmp/x.toString']])(
+    'reads %s as markdown, whatever the name resembles',
+    (path) => {
+      // Named for what it checks. It was written as a prototype-pollution test, by
+      // analogy with the fence table where ```constructor really does find something on
+      // Object.prototype — and then a negative control showed it pinning nothing either
+      // way, because `extname` returns '' or '.something' and no prototype key has that
+      // shape. The paths are worth keeping; the claim was not.
+      expect(buildDoc(path, SCHEMA).blocks.map((b) => b.kind)).toEqual(asMarkdown);
+    },
+  );
 });

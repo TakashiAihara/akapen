@@ -1,5 +1,6 @@
 // markdown-it 15 ships its own types. The old @types/markdown-it subpath
 // ('markdown-it/lib/token.mjs') does not resolve, so take Token from the package.
+import { extname } from 'node:path';
 import MarkdownIt, { type Token } from 'markdown-it';
 import type { Block, BlockKind, Doc } from '@akapen/shared';
 import hljs from 'highlight.js';
@@ -243,6 +244,33 @@ function renderInline(token: Token | undefined): string {
   return md.renderer.renderInline(token.children ?? [], md.options, {});
 }
 
+/**
+ * Fences drawn as a figure instead of split into lines.
+ *
+ * One table rather than a branch per notation, so adding one is a row here rather than
+ * another arm of this function. It is not free elsewhere: a notation still needs a kind
+ * in the contract, its own bundle entry, and the browser code that drives its engine.
+ * What the table buys is that the block a notation produces has the same shape as every
+ * other notation's, so rounds, storage and the rail never learn about any of them.
+ *
+ * A figure is one block over the whole fence. That is the cost of drawing it — a comment
+ * lands on the figure, not on the line that draws a particular edge (#82).
+ */
+const FIGURE_FENCES: Record<string, { kind: BlockKind; cls: string }> = Object.assign(
+  // Null-prototype, for the reason `ASSETS` in the server is: this is looked up with a
+  // name taken straight from the document. An object literal inherits from
+  // Object.prototype, so ```constructor and ```__proto__ find something truthy there and
+  // become a figure whose `kind` is undefined — which is not a kind the contract has.
+  Object.create(null) as Record<string, { kind: BlockKind; cls: string }>,
+  {
+    mermaid: { kind: 'mermaid', cls: 'mermaid' },
+    // Both spellings: `dot` is the language everyone writes and what GitHub highlights,
+    // `graphviz` is the engine, and people reach for either.
+    dot: { kind: 'dot', cls: 'graphviz' },
+    graphviz: { kind: 'dot', cls: 'graphviz' },
+  },
+);
+
 /** Split a fence into one block per line, keeping line numbers while the code still looks like one unit. */
 function walkFence(token: Token, ctx: Ctx): void {
   const [start, end] = token.map ?? [0, 0];
@@ -254,12 +282,13 @@ function walkFence(token: Token, ctx: Ctx): void {
   // about why. hljs.getLanguage already folds case, so this only has to hold here.
   const info = ((token.info || '').trim().split(/\s+/)[0] ?? '').toLowerCase();
 
-  if (info === 'mermaid') {
+  const figure = FIGURE_FENCES[info];
+  if (figure) {
     push(ctx, {
       startLine,
       endLine,
-      kind: 'mermaid',
-      html: `<div class="mermaid-block"><pre class="mermaid">${esc(token.content.replace(/\n$/, ''))}</pre></div>`,
+      kind: figure.kind,
+      html: `<div class="${figure.cls}-block"><pre class="${figure.cls}">${esc(token.content.replace(/\n$/, ''))}</pre></div>`,
       flags: [],
     });
     return;
@@ -304,7 +333,7 @@ function walkFence(token: Token, ctx: Ctx): void {
       flags: ['code-last'],
     });
   }
-  // A mermaid block, returned above, is not marked as a block: it keeps a margin of its own.
+  // A figure block (mermaid or dot), returned above, is not marked as a block: it keeps a margin of its own.
   endAt(ctx, token, true);
 }
 
@@ -512,7 +541,68 @@ function walk(tokens: Token[], ctx: Ctx): void {
   }
 }
 
+/**
+ * Extensions opened as a figure rather than read as markdown.
+ *
+ * A file of one of these kinds is not markdown and must not be parsed as if it were:
+ * markdown-it rewrites what it finds, so `__pending__` in a DBML note reaches the screen
+ * as bold text and the document under review is no longer the document on disk.
+ *
+ * Null-prototype to match `FIGURE_FENCES`, though not for the same reason. There the
+ * key is a fence's info string, so ```constructor really does find something on
+ * Object.prototype. Here the key comes from `extname`, which returns either an empty
+ * string or one beginning with a dot, and no prototype key looks like that — measured,
+ * after a test written to pin it turned out to pin nothing. It stays because a lookup
+ * keyed by a name somebody else chose should not depend on that argument holding.
+ */
+const DOCUMENT_FIGURES: Record<string, { kind: BlockKind; cls: string }> = Object.assign(
+  Object.create(null) as Record<string, { kind: BlockKind; cls: string }>,
+  {
+    '.dbml': { kind: 'dbml', cls: 'dbml' },
+  },
+);
+
+/**
+ * A whole file as one figure.
+ *
+ * One block over lines 1..N of the source as it is on disk. Not a synthesised fence
+ * handed to `buildDoc`: an opening fence would take line 1 and every line of the file
+ * would then report one higher than it sits, so a comment's anchor would be off by one
+ * against the file the writer is editing.
+ *
+ * One block means one comment, on the figure rather than on the line that draws a
+ * particular table. That is what #82 changes.
+ */
+function figureDoc(path: string, source: string, figure: { kind: BlockKind; cls: string }): Doc {
+  const lines = source.split('\n');
+  // A file ending in a newline has no line after it, as a markdown document's last block
+  // does not: the split's empty tail is counted in lineCount, as buildDoc counts it, and
+  // not in the block.
+  const body = source.replace(/\n$/, '');
+  return {
+    path,
+    lineCount: lines.length,
+    blocks: [
+      {
+        startLine: 1,
+        endLine: body.split('\n').length,
+        kind: figure.kind,
+        // The newline after <pre> is one the HTML parser drops, so a file that starts with
+        // a blank line keeps it and the source shown matches the lines the parser reports.
+        html: `<div class="${figure.cls}-block"><pre class="${figure.cls}">\n${esc(body)}</pre></div>`,
+        text: body,
+        depth: 0,
+        quoted: false,
+        flags: [],
+      },
+    ],
+  };
+}
+
 export function buildDoc(path: string, source: string): Doc {
+  const figure = DOCUMENT_FIGURES[extname(path).toLowerCase()];
+  if (figure) return figureDoc(path, source, figure);
+
   const lines = source.split('\n');
   const fm = frontmatterRange(lines);
   const out: Block[] = [];
