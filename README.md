@@ -644,3 +644,5 @@ Across all 152 notes in a vault, no line was dropped or duplicated (24164 blocks
 ## Licence
 
 MIT. See `LICENSE`.
+
+The binary bundles third-party software under its own licences, among them Graphviz (EPL-2.0, compiled to WebAssembly by `@hpcc-js/wasm-graphviz`) and Mermaid. Every release carries their notices as `THIRD-PARTY-NOTICES.txt` next to the binaries; `bun scripts/third-party-notices.ts` prints the same file from a checkout.

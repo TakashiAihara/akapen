@@ -55,6 +55,10 @@ jobs:
       # so adding a file to the build output and forgetting packages/server/src/assets.ts fails here.
       - name: build the single binary and check it runs
         run: bun run scripts/smoke-binary.ts
+      # release.yml writes this file into every release; a new dependency with no licence
+      # text would otherwise first fail there, after the merge.
+      - name: third-party notices can be generated
+        run: bun scripts/third-party-notices.ts > /dev/null
 
   e2e:
     runs-on: ubuntu-latest
