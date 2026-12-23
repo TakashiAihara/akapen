@@ -16,8 +16,8 @@
   },
   "dependencies": {
     "@akapen/shared": "workspace:*",
-    "highlight.js": "^11.12.0",
-    "markdown-it": "^15.0.0",
-    "valibot": "^1.4.2"
+    "highlight.js": "^11.13.0",
+    "markdown-it": "^15.1.1",
+    "valibot": "^1.6.0"
   }
 }
