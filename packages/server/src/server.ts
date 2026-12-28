@@ -56,6 +56,7 @@ import {
   type StatusPayload,
 } from '@akapen/shared';
 import { documentTitle } from '@akapen/shared/title';
+import { titleReader } from './titles.ts';
 
 export type DaemonOptions = {
   host: string;
@@ -1002,6 +1003,8 @@ export function startDaemon(opts: DaemonOptions & { manageToken: string }) {
     return doc;
   };
 
+  const titleOf = titleReader<DocumentEntry>((file, content) => documentTitle(buildDoc(file, content)));
+
   /** A row of `GET /api/documents`. Read from the store, so listing opens nothing. */
   const describe = (e: DocumentEntry) => {
     const missing = !existsSync(e.file);
@@ -1009,7 +1012,7 @@ export function startDaemon(opts: DaemonOptions & { manageToken: string }) {
     let title: string | null = null;
     if (round > 0) {
       try {
-        title = documentTitle(buildDoc(e.file, roundContent(e.file, round)));
+        title = titleOf(e, roundContent(e.file, round));
       } catch {
         /* A round that cannot be read: listed without a title rather than not at all. */
       }
