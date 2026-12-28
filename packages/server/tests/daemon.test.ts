@@ -331,6 +331,29 @@ describe('akapen serve', () => {
     expect(listed.map((r) => [r.file, r.missing])).toEqual([[file, true]]);
   });
 
+  it('lists the title of the current round, which a new round changes', async () => {
+    const d = await serve();
+    const file = note('note.md', '# Before\n');
+    const other = note('other.md', '# Other\n');
+    // A document has no round, and so no title, until it is opened.
+    for (const f of [file, other]) {
+      expect((await authed(`${urlIn(cli(d, ['add', f]).out)}api/doc`)).status).toBe(200);
+    }
+    const titles = () =>
+      Object.fromEntries(
+        (JSON.parse(cli(d, ['list', '--json']).out) as { file: string; title: string }[]).map((r) => [
+          r.file,
+          r.title,
+        ]),
+      );
+    expect(titles()).toEqual({ [file]: 'Before', [other]: 'Other' });
+    // Edited but not cut: the list names the round, not the file on disk.
+    writeFileSync(file, '# After\n');
+    expect(titles()).toEqual({ [file]: 'Before', [other]: 'Other' });
+    expect(cli(d, ['rounds', 'cut', file]).code).toBe(0);
+    expect(titles()).toEqual({ [file]: 'After', [other]: 'Other' });
+  });
+
   it('answers an error, not an empty document, for a path that cannot be read and has no round', async () => {
     const d = await serve();
     const file = note('note.md');

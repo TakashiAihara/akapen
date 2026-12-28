@@ -2,7 +2,7 @@
  * The titles `GET /api/documents` lists, kept between requests.
  *
  * Finding one renders the whole document, and the list is asked for by every statusline
- * redraw of every session: with 62 documents registered that was 84 of the 100 ms a list took.
+ * redraw of every session: with 62 documents registered, 84 of the 100 ms the server spent.
  */
 export function titleReader<E extends { file: string }>(
   derive: (file: string, content: string) => string,

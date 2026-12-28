@@ -21,21 +21,28 @@ describe('titleReader', () => {
   });
 
   test('new content gives its own title, and so does going back', () => {
-    const { read } = counted();
+    const { read, calls } = counted();
     const a = { file: '/a.md' };
-    expect([read(a, '# One'), read(a, '# Two'), read(a, '# One')]).toEqual([
+    expect([read(a, '# One'), read(a, '# Two'), read(a, '# Two'), read(a, '# One')]).toEqual([
       '/a.md: # One',
+      '/a.md: # Two',
       '/a.md: # Two',
       '/a.md: # One',
     ]);
+    expect(calls).toEqual(['# One', '# Two', '# One']);
   });
 
-  test('two registrations with the same content keep a title each', () => {
-    const { read } = counted();
-    expect([read({ file: '/a.md' }, '# One'), read({ file: '/b.md' }, '# One')]).toEqual([
+  test('registrations read in turn, as a list does, keep a title each', () => {
+    const { read, calls } = counted();
+    const a = { file: '/a.md' };
+    const b = { file: '/b.md' };
+    expect([read(a, '# One'), read(b, '# One'), read(a, '# One'), read(b, '# One')]).toEqual([
+      '/a.md: # One',
+      '/b.md: # One',
       '/a.md: # One',
       '/b.md: # One',
     ]);
+    expect(calls).toHaveLength(2);
   });
 
   test('a derivation that fails is tried again', () => {
